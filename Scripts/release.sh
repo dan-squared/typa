@@ -133,17 +133,28 @@ elif [[ -x "$GEN" ]]; then
   cp "$SITE_APPCAST" "$UPDATES/appcast.xml" 2>/dev/null || true
   echo "==> generate signed appcast"
   if "$GEN" "$UPDATES" \
-    --download-url-prefix "${TYPA_DOWNLOAD_PREFIX:-https://github.com/dan-squared/typa/releases/download/v$VERSION/}" \
+    --download-url-prefix "${TYPA_DOWNLOAD_PREFIX:-https://typa.dani.et/updates/}" \
     --link "https://typa.dani.et" \
     -o "$SITE_APPCAST" \
     ${KEY_ARGS[@]+"${KEY_ARGS[@]}"}; then
     echo "    signed appcast written to $SITE_APPCAST"
+    cp "$SITE_APPCAST" "$UPDATES/appcast.xml"
   else
     echo "WARNING: generate_appcast failed (EdDSA private key missing)." >&2
   fi
 else
   echo "WARNING: generate_appcast not found." >&2
 fi
+
+SITE_UPDATES="$ROOT/landing/public/updates"
+rm -rf "$SITE_UPDATES"
+mkdir -p "$SITE_UPDATES"
+cp "$ZIP" "$SITE_UPDATES/"
+for delta in "$UPDATES"/Typa"${BUILD_NUMBER}"-*.delta; do
+  if [[ -f "$delta" ]]; then
+    cp "$delta" "$SITE_UPDATES/"
+  fi
+done
 
 echo
 echo "Release artifacts:"

@@ -13,29 +13,39 @@ jobs:
       TYPA_FEED_URL: ${{ vars.TYPA_FEED_URL || 'https://typa.dani.et/appcast.xml' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check Xcode version
-        run: xcodebuild -version
-      - name: Resolve packages
-        run: xcodebuild -resolvePackageDependencies -scheme Typer
-      - name: Build ad-hoc release, DMG, and signed appcast
+      - name: Prepare release artifacts
         env:
           SPARKLE_KEY_CONTENTS: ${{ secrets.SPARKLE_KEY_FILE }}
         run: |
-          if [[ -n "${SPARKLE_KEY_CONTENTS:-}" ]]; then
-            KEY_TMP="$(mktemp)"
-            trap 'rm -f "$KEY_TMP"' EXIT
-            chmod 600 "$KEY_TMP"
-            printf '%s' "$SPARKLE_KEY_CONTENTS" > "$KEY_TMP"
-            export SPARKLE_KEY_FILE="$KEY_TMP"
+          VERSION="$(awk '/MARKETING_VERSION = / {gsub(/;/, "", $3); print $3; exit}' Typa.xcodeproj/project.pbxproj)"
+          BUILD_NUMBER="$(awk '/CURRENT_PROJECT_VERSION = / {gsub(/;/, "", $3); print $3; exit}' Typa.xcodeproj/project.pbxproj)"
+          PREBUILT_DMG="landing/public/Typa-${VERSION}.dmg"
+          PREBUILT_ZIP="updates/Typa-${VERSION}-${BUILD_NUMBER}.zip"
+
+          if [[ -f "$PREBUILT_DMG" && -f "$PREBUILT_ZIP" ]]; then
+            echo "Using pre-built, signed artifacts from commit ($PREBUILT_DMG, $PREBUILT_ZIP)"
+            mkdir -p build/release
+            cp "$PREBUILT_DMG" "build/release/Typa-${VERSION}.dmg"
+          else
+            echo "Pre-built artifacts not found; building with Xcode..."
+            xcodebuild -version
+            xcodebuild -resolvePackageDependencies -scheme Typer
+            if [[ -n "${SPARKLE_KEY_CONTENTS:-}" ]]; then
+              KEY_TMP="$(mktemp)"
+              trap 'rm -f "$KEY_TMP"' EXIT
+              chmod 600 "$KEY_TMP"
+              printf '%s' "$SPARKLE_KEY_CONTENTS" > "$KEY_TMP"
+              export SPARKLE_KEY_FILE="$KEY_TMP"
+            fi
+            ./Scripts/release.sh
           fi
-          ./Scripts/release.sh
       - uses: actions/upload-artifact@v4
         with:
           name: typa-release
           path: |
             build/release/Typa-*.dmg
-            build/release/Typa.app
             updates/*.zip
+            updates/*.delta
             landing/public/appcast.xml
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -43,3 +53,4 @@ jobs:
           files: |
             build/release/Typa-*.dmg
             updates/*.zip
+            updates/*.delta

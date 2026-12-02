@@ -3,13 +3,26 @@
     <channel>
         <title>Typa</title>
         <item>
+            <title>0.2.1</title>
+            <pubDate>Wed, 02 Dec 2026 15:38:17 +0300</pubDate>
+            <link>https://typa.dani.et</link>
+            <sparkle:version>3</sparkle:version>
+            <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
+            <enclosure url="https://typa.dani.et/updates/Typa-0.2.1-3.zip" length="5802184" type="application/octet-stream" sparkle:edSignature="p53aS4Wssoc4XTInveuFtPG449EkoXohrt7ffqu6AgFMat3yagy1jC9wa3E6vqR9/YLJQpU2txXsOfzCZRF5CQ=="/>
+            <sparkle:deltas>
+                <enclosure url="https://typa.dani.et/updates/Typa3-2.delta" sparkle:deltaFrom="2" length="333506" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="941872" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="rGxOExoGfszLgkKoEsn7Ffh2R3uwSDsT98ZvOxIzirerZkVHYZ+5945nTm1k5dyM3fFlg0WoiNPYkpfia+3uCQ=="/>
+                <enclosure url="https://typa.dani.et/updates/Typa3-1.delta" sparkle:deltaFrom="1" length="333470" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="941872" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="8pTv6MmMYMNAfs5VC45bcHZXyBFIHr7m3NnGNCMMc+/ljOz1RVtV4fOIzlRueru9EHe7tqFE+U+JU925IW0+CA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>0.2.0</title>
             <pubDate>Wed, 02 Dec 2026 04:21:32 +0300</pubDate>
             <link>https://typa.dani.et</link>
             <sparkle:version>2</sparkle:version>
             <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/dan-squared/typa/releases/download/v0.2.0/Typa-0.2.0-2.zip" length="5800112" type="application/octet-stream" sparkle:edSignature="BM+egyf2ecp8FY7A+hhoo7qxTuVF50Glc9KzwKtzWcEigXVIXXgBSYSY2g82k7g7O8vlnmNnZPEESGTDgLw+Bw=="/>
+            <enclosure url="https://github.com/dan-squared/typa/releases/download/v0.2.1/Typa-0.2.0-2.zip" length="5800112" type="application/octet-stream" sparkle:edSignature="BM+egyf2ecp8FY7A+hhoo7qxTuVF50Glc9KzwKtzWcEigXVIXXgBSYSY2g82k7g7O8vlnmNnZPEESGTDgLw+Bw=="/>
             <sparkle:deltas>
                 <enclosure url="https://github.com/dan-squared/typa/releases/download/v0.2.0/Typa2-1.delta" sparkle:deltaFrom="1" length="2290" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="941872" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Ta4/Fw9MpA8/ed5ipxVcY/yZEYUBbgyyfeHfynky8E/OY58yLjPZ5Hb7BBnvPDIAdCgibvM8/RnoNEGgHoM6Bg=="/>
             </sparkle:deltas>
@@ -21,7 +34,7 @@
             <sparkle:version>1</sparkle:version>
             <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/dan-squared/typa/releases/download/v0.2.0/Typa-0.1.0-1.zip" length="5800130" type="application/octet-stream" sparkle:edSignature="yyW+gxstHD5g/EgXuiafwyaM4kwf5lAF7Ygcf+bQtbaudz9ylc6nn1Bi+ErcWCzR3xtVeOv6G6tGmpsGCUgzBw=="/>
+            <enclosure url="https://github.com/dan-squared/typa/releases/download/v0.2.1/Typa-0.1.0-1.zip" length="5800130" type="application/octet-stream" sparkle:edSignature="yyW+gxstHD5g/EgXuiafwyaM4kwf5lAF7Ygcf+bQtbaudz9ylc6nn1Bi+ErcWCzR3xtVeOv6G6tGmpsGCUgzBw=="/>
         </item>
     </channel>
 </rss>
