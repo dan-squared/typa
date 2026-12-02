@@ -13,23 +13,38 @@ struct WindowAccessor: NSViewRepresentable {
     var minimumWindowSize = NSSize(width: 860, height: 620)
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(latestPhase: phase, latestMinimumWindowSize: minimumWindowSize)
     }
 
     func makeNSView(context: Context) -> NSView {
+        context.coordinator.latestPhase = phase
+        context.coordinator.latestMinimumWindowSize = minimumWindowSize
+
         let view = TrackingWindowView()
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.clear.cgColor
         view.onWindowAvailable = { window in
-            apply(phase: phase, to: window, coordinator: context.coordinator, animated: false)
+            apply(
+                phase: context.coordinator.latestPhase,
+                to: window,
+                coordinator: context.coordinator,
+                animated: false
+            )
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.latestPhase = phase
+        context.coordinator.latestMinimumWindowSize = minimumWindowSize
         DispatchQueue.main.async {
             guard let window = nsView.window else { return }
-            apply(phase: phase, to: window, coordinator: context.coordinator, animated: true)
+            apply(
+                phase: context.coordinator.latestPhase,
+                to: window,
+                coordinator: context.coordinator,
+                animated: true
+            )
         }
     }
 
@@ -121,27 +136,14 @@ struct WindowAccessor: NSViewRepresentable {
 
     private func applyCornerMask(to window: NSWindow, radius: CGFloat, masksToBounds: Bool, phase: WindowChromePhase) {
         window.contentView?.wantsLayer = true
-        window.contentView?.layer?.cornerRadius = radius
-        window.contentView?.layer?.cornerCurve = .continuous
-        window.contentView?.layer?.masksToBounds = masksToBounds
+        window.contentView?.layer?.cornerRadius = 0
+        window.contentView?.layer?.masksToBounds = false
 
         if let superview = window.contentView?.superview {
             superview.wantsLayer = true
-            superview.layer?.cornerRadius = radius
-            superview.layer?.cornerCurve = .continuous
-            superview.layer?.masksToBounds = masksToBounds
-            
-            if phase == .immersive {
-                let maskLayer = CALayer()
-                maskLayer.backgroundColor = NSColor.black.cgColor
-                maskLayer.frame = superview.bounds.insetBy(dx: 1, dy: 1)
-                maskLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-                maskLayer.cornerRadius = radius
-                maskLayer.cornerCurve = .continuous
-                superview.layer?.mask = maskLayer
-            } else {
-                superview.layer?.mask = nil
-            }
+            superview.layer?.cornerRadius = 0
+            superview.layer?.masksToBounds = false
+            superview.layer?.mask = nil
         }
     }
 
@@ -200,10 +202,13 @@ struct WindowAccessor: NSViewRepresentable {
         if let frameRoot = window.contentView?.superview {
             viewsToClear.append(frameRoot)
             collectAncestorChain(from: frameRoot, into: &viewsToClear)
-            collectSubviewTree(from: frameRoot, into: &viewsToClear)
+            collectTitlebarSubviewTree(from: frameRoot, contentView: window.contentView, into: &viewsToClear)
         }
 
         for view in viewsToClear {
+            if view === window.contentView || view is NSVisualEffectView {
+                continue
+            }
             view.wantsLayer = true
             view.layer?.backgroundColor = NSColor.clear.cgColor
             view.layer?.isOpaque = false
@@ -260,10 +265,13 @@ struct WindowAccessor: NSViewRepresentable {
         }
     }
 
-    private func collectSubviewTree(from view: NSView, into views: inout [NSView]) {
+    private func collectTitlebarSubviewTree(from view: NSView, contentView: NSView?, into views: inout [NSView]) {
         for subview in view.subviews {
+            if subview === contentView || subview is NSVisualEffectView {
+                continue
+            }
             views.append(subview)
-            collectSubviewTree(from: subview, into: &views)
+            collectTitlebarSubviewTree(from: subview, contentView: contentView, into: &views)
         }
     }
 
@@ -271,6 +279,13 @@ struct WindowAccessor: NSViewRepresentable {
         weak var configuredWindow: NSWindow?
         var lastAppliedPhase: WindowChromePhase?
         var lastAppliedMinimumWindowSize: NSSize?
+        var latestPhase: WindowChromePhase
+        var latestMinimumWindowSize: NSSize
+
+        init(latestPhase: WindowChromePhase, latestMinimumWindowSize: NSSize) {
+            self.latestPhase = latestPhase
+            self.latestMinimumWindowSize = latestMinimumWindowSize
+        }
     }
 
     final class TrackingWindowView: NSView {
@@ -278,13 +293,6 @@ struct WindowAccessor: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window {
-                onWindowAvailable?(window)
-            }
-        }
-
-        override func viewDidMoveToSuperview() {
-            super.viewDidMoveToSuperview()
             if let window {
                 onWindowAvailable?(window)
             }

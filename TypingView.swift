@@ -580,8 +580,12 @@ struct TypingView: View {
         lessonGenerationTask?.cancel()
         entranceAnimationTask?.cancel()
         errorResetTask?.cancel()
-        withAnimation(Motion.press) {
-            typingContentVisible = false
+        if activeSessionContext != nil && !textToType.isEmpty {
+            withAnimation(Motion.press) {
+                typingContentVisible = false
+            }
+        } else {
+            typingContentVisible = true
         }
         withAnimation(Motion.structural) {
             testFinished = false
@@ -1183,7 +1187,7 @@ struct TypingView: View {
             let contentWidth = min(980, max(540, geometry.size.width * 0.72))
             let layoutSnapshot = displayedLayoutSnapshot(for: contentWidth)
             let caretOffsetY = layoutSnapshot.caretOrigin.y - smoothViewportOffsetY + caretVisualOffsetY
-            VStack(spacing: 0) {
+            VStack(spacing: Spacing.md) {
                 Spacer(minLength: 0)
                 ZStack(alignment: .topLeading) {
                     TypingLayoutRenderer(snapshot: layoutSnapshot)
@@ -1219,24 +1223,6 @@ struct TypingView: View {
                         )
                         .opacity(caretVisible ? 1 : 0)
                     }
-
-                    // Idle prompt
-                    if isGeneratingLesson {
-                        ProgressView("Preparing lesson")
-                            .progressViewStyle(.circular)
-                            .font(Typo.caption)
-                            .tint(ds.accent)
-                            .frame(width: contentWidth, alignment: .center)
-                            .offset(y: layoutSnapshot.viewportHeight + Spacing.md)
-                            .transition(.opacity)
-                    } else if isIdle && caretVisible {
-                        Text("type to begin")
-                            .font(Typo.caption)
-                            .foregroundStyle(ds.tertiaryText)
-                            .frame(width: contentWidth, alignment: .center)
-                            .offset(y: layoutSnapshot.viewportHeight + Spacing.md)
-                            .transition(.opacity)
-                    }
                 }
                 .frame(height: layoutSnapshot.viewportHeight, alignment: .top)
                 .clipped()
@@ -1244,6 +1230,26 @@ struct TypingView: View {
                 .padding(.horizontal, Spacing.lg)
                 .offset(x: errorShake)
                 .blur(radius: testFinished ? 4 : 0)
+
+                // Idle / loading prompt (outside clipped viewport so it stays visible even when layoutSnapshot height is 0)
+                Group {
+                    if isGeneratingLesson {
+                        ProgressView("Preparing lesson")
+                            .progressViewStyle(.circular)
+                            .font(Typo.caption)
+                            .tint(ds.accent)
+                            .transition(.opacity)
+                    } else if isIdle && caretVisible {
+                        Text("type to begin")
+                            .font(Typo.caption)
+                            .foregroundStyle(ds.tertiaryText)
+                            .transition(.opacity)
+                    } else {
+                        Color.clear.frame(height: 16)
+                    }
+                }
+                .frame(width: contentWidth, alignment: .center)
+
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -1783,6 +1789,7 @@ struct TypingView: View {
             textToType: textToType,
             userInput: userInput,
             settings: sessionSettings,
+            colorScheme: colorScheme,
             testFinished: testFinished
         )
     }
@@ -2925,7 +2932,7 @@ private struct NoiseTextureBackground: View {
             FrostedWindowBackdrop()
 
             Rectangle()
-                .fill(ds.background.opacity(colorScheme == .dark ? 0.28 : 0.16))
+                .fill(ds.background.opacity(colorScheme == .dark ? 0.48 : 0.36))
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
@@ -3038,29 +3045,13 @@ private struct FrostedWindowBackdrop: NSViewRepresentable {
         view.blendingMode = .behindWindow
         view.material = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? .windowBackground : ds.windowMaterial
         view.state = .active
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.clear.cgColor
+        view.autoresizingMask = [.width, .height]
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.material = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? .windowBackground : ds.windowMaterial
         view.state = .active
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.clear.cgColor
-        DispatchQueue.main.async {
-            if let window = view.window {
-                window.isOpaque = false
-                window.backgroundColor = .clear
-                window.hasShadow = true
-                window.contentView?.wantsLayer = true
-                window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
-                if let contentSuperview = window.contentView?.superview {
-                    contentSuperview.wantsLayer = true
-                    contentSuperview.layer?.backgroundColor = NSColor.clear.cgColor
-                }
-            }
-        }
     }
 }
 #else
@@ -3268,6 +3259,7 @@ private struct TypingLayoutRefreshID: Equatable {
     let textToType: String
     let userInput: String
     let settings: AppSettings
+    let colorScheme: ColorScheme
     let testFinished: Bool
 }
 
