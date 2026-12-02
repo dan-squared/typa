@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: xcode-27
+    permissions:
+      contents: write
+    env:
+      TYPA_FEED_URL: ${{ vars.TYPA_FEED_URL || 'https://typa.dani.et/appcast.xml' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Xcode version
+        run: xcodebuild -version
+      - name: Resolve packages
+        run: xcodebuild -resolvePackageDependencies -scheme Typer
+      - name: Build ad-hoc release, DMG, and signed appcast
+        env:
+          SPARKLE_KEY_CONTENTS: ${{ secrets.SPARKLE_KEY_FILE }}
+        run: |
+          if [[ -n "${SPARKLE_KEY_CONTENTS:-}" ]]; then
+            KEY_TMP="$(mktemp)"
+            trap 'rm -f "$KEY_TMP"' EXIT
+            chmod 600 "$KEY_TMP"
+            printf '%s' "$SPARKLE_KEY_CONTENTS" > "$KEY_TMP"
+            export SPARKLE_KEY_FILE="$KEY_TMP"
+          fi
+          ./Scripts/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typa-release
+          path: |
+            build/release/Typa-*.dmg
+            build/release/Typa.app
+            updates/*.zip
+            landing/public/appcast.xml
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/release/Typa-*.dmg
+            updates/*.zip
