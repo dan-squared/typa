@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		D1A4B2014C21000100A00001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = D1A4B2004C21000100A00001 /* AppIcon.icon */; };
+		D317EE612FA6243A00032B73 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = D317EE602FA6243A00032B73 /* Sparkle */; };
 		D345CD742F75A71800E982A4 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D345CD582F75A71800E982A4 /* AppState.swift */; };
 		D345CD752F75A71800E982A4 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D345CD592F75A71800E982A4 /* ContentView.swift */; };
 		D345CD762F75A71800E982A4 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D345CD5B2F75A71800E982A4 /* SettingsView.swift */; };
@@ -96,6 +97,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D317EE612FA6243A00032B73 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -186,6 +188,7 @@
 			);
 			name = Typer;
 			packageProductDependencies = (
+				D317EE602FA6243A00032B73 /* Sparkle */,
 			);
 			productName = Typer;
 			productReference = D39E2E4F2F73309300A72B4A /* Typa.app */;
@@ -286,9 +289,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D39E61022FAA8F82000D063C /* releasenotes.html in Resources */,
-				D39E61032FAA8F82000D063C /* index.html in Resources */,
-				D39E61042FAA8F82000D063C /* appcast.xml in Resources */,
 				D1A4B2014C21000100A00001 /* AppIcon.icon in Resources */,
 				D39E2E572F73309400A72B4A /* Assets.xcassets in Resources */,
 			);
@@ -492,7 +492,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 78458476CJ;
-				ENABLE_APP_SANDBOX = YES;
+				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = NO;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
@@ -507,8 +507,8 @@
 				INFOPLIST_FILE = "Typer-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Typa;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_SUEnableInstallerLauncherService = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://dan-squared.github.io/typa/appcast.xml";
+				INFOPLIST_KEY_SUEnableInstallerLauncherService = NO;
+				INFOPLIST_KEY_SUFeedURL = "https://typa.dani.et/appcast.xml";
 				INFOPLIST_KEY_SUPublicEDKey = "2VhZbBhuDkrI34qLKTAPK+LSWDIdKbR04KyCKC/6bJg=";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -524,7 +524,7 @@
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
 				RUNTIME_EXCEPTION_DEBUGGING_TOOL = NO;
 				RUNTIME_EXCEPTION_DISABLE_EXECUTABLE_PAGE_PROTECTION = NO;
-				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = NO;
+				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -547,7 +547,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 78458476CJ;
-				ENABLE_APP_SANDBOX = YES;
+				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = NO;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
@@ -562,8 +562,8 @@
 				INFOPLIST_FILE = "Typer-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Typa;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_SUEnableInstallerLauncherService = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://dan-squared.github.io/typa/appcast.xml";
+				INFOPLIST_KEY_SUEnableInstallerLauncherService = NO;
+				INFOPLIST_KEY_SUFeedURL = "https://typa.dani.et/appcast.xml";
 				INFOPLIST_KEY_SUPublicEDKey = "2VhZbBhuDkrI34qLKTAPK+LSWDIdKbR04KyCKC/6bJg=";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -579,7 +579,7 @@
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
 				RUNTIME_EXCEPTION_DEBUGGING_TOOL = NO;
 				RUNTIME_EXCEPTION_DISABLE_EXECUTABLE_PAGE_PROTECTION = NO;
-				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = NO;
+				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -597,8 +597,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://dan-squared.github.io/typa/appcast.xml";
-				INFOPLIST_KEY_SUPublicEDKey = "2VhZbBhuDkrI34qLKTAPK+LSWDIdKbR04KyCKC/6bJg=";
 				MACOSX_DEPLOYMENT_TARGET = 26.2;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.TypaTests;
@@ -620,8 +618,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://dan-squared.github.io/typa/appcast.xml";
-				INFOPLIST_KEY_SUPublicEDKey = "2VhZbBhuDkrI34qLKTAPK+LSWDIdKbR04KyCKC/6bJg=";
 				MACOSX_DEPLOYMENT_TARGET = 26.2;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.TypaTests;
@@ -642,8 +638,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://dan-squared.github.io/typa/appcast.xml";
-				INFOPLIST_KEY_SUPublicEDKey = "2VhZbBhuDkrI34qLKTAPK+LSWDIdKbR04KyCKC/6bJg=";
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.TypaUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -663,8 +657,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://dan-squared.github.io/typa/appcast.xml";
-				INFOPLIST_KEY_SUPublicEDKey = "2VhZbBhuDkrI34qLKTAPK+LSWDIdKbR04KyCKC/6bJg=";
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.TypaUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -728,6 +720,14 @@
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D317EE602FA6243A00032B73 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D317EE5F2FA6243A00032B73 /* Sparkle */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = D39E2E472F73309300A72B4A /* Project object */;
 }

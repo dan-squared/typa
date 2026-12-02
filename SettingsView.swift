@@ -211,16 +211,6 @@ struct GeneralSettingsTab: View {
             }
 
             Section("Goals") {
-                Picker("Daily Goal", selection: $settings.dailyGoalMinutes) {
-                    Text("Off").tag(0)
-                    Text("15 min").tag(15)
-                    Text("30 min").tag(30)
-                    Text("45 min").tag(45)
-                    Text("60 min").tag(60)
-                    Text("90 min").tag(90)
-                    Text("120 min").tag(120)
-                }
-
                 GoalDotSelector(selection: $settings.dailyGoalMinutes)
 
                 Text("Tracks minutes practiced today.")
@@ -449,6 +439,7 @@ struct AppearanceSettingsTab: View {
     var body: some View {
         Form {
             SettingsTypingPreview(settings: settings)
+                .preferredColorScheme(themeBinding.wrappedValue.colorScheme())
                 .padding(.bottom, Spacing.sm)
 
             Section("Text") {
@@ -491,10 +482,13 @@ struct AppearanceSettingsTab: View {
 
                 Toggle("Smooth Caret Animation", isOn: $settings.smoothCaret)
 
-                Slider(value: $settings.blinkRate, in: 0...1, step: 0.1) {
-                    Text(settings.blinkRate == 0 ? "Solid Caret" : "Blink Rate")
-                }
-                .settingsSliderHaptics(value: settings.blinkRate, range: 0...1, step: 0.1)
+                Toggle(
+                    "Blink Caret",
+                    isOn: Binding(
+                        get: { settings.blinkRate > 0 },
+                        set: { settings.blinkRate = $0 ? 0.5 : 0.0 }
+                    )
+                )
             }
 
             Section("Window") {
@@ -537,7 +531,7 @@ struct AudioDataSettingsTab: View {
                     Text("Apex Pro (Akira)").tag(SoundPack.akira)
                 }
                 .onChange(of: settings.keySoundPack, initial: false) { _, pack in
-                    playPreviewSound(for: pack)
+                    playPreviewSound(for: pack, volume: Float(settings.soundVolume))
                 }
 
                 Toggle("Play Error Sound", isOn: $settings.errorSound)
@@ -736,30 +730,6 @@ struct SnippetLibrarySettingsTab: View {
                     .font(Typo.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-
-                Section("Playback") {
-                    VStack(alignment: .leading, spacing: Spacing.xxs) {
-                        HStack {
-                            Text("Fragment Length")
-                            Spacer()
-                            Text("\(100 + Int(round(settings.lessonLength * 100))) chars")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        Slider(value: $settings.lessonLength, in: 0...1, step: 0.05)
-                    }
-
-                    Picker("Repeat Each Word", selection: $settings.repeatWords) {
-                        ForEach(1..<11, id: \.self) { value in
-                            Text("\(value)x").tag(value)
-                        }
-                    }
-
-                    Text("Used in custom-word tests.")
-                        .font(Typo.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
 
                 Button("Use This Library For Test Mode") {
                     settings.selectedSnippetLibraryID = selectedID
@@ -1021,7 +991,7 @@ private struct SettingsDisclosureGroupStyle: DisclosureGroupStyle {
     }
 }
 
-private func playPreviewSound(for pack: SoundPack) {
+private func playPreviewSound(for pack: SoundPack, volume: Float = 0.5) {
     #if os(macOS)
     guard pack != .off else { return }
 
@@ -1037,7 +1007,7 @@ private func playPreviewSound(for pack: SoundPack) {
 
     for (name, fileExtension) in previewCandidates {
         if let url = previewSoundURL(named: name, fileExtension: fileExtension) {
-            SettingsPreviewSoundPlayer.shared.play(url: url)
+            SettingsPreviewSoundPlayer.shared.play(url: url, volume: volume)
             break
         }
     }
@@ -1063,8 +1033,9 @@ private final class SettingsPreviewSoundPlayer {
 
     private var player: AVAudioPlayer?
 
-    func play(url: URL) {
+    func play(url: URL, volume: Float = 0.5) {
         player = try? AVAudioPlayer(contentsOf: url)
+        player?.volume = max(0, min(1, volume))
         player?.prepareToPlay()
         player?.play()
     }

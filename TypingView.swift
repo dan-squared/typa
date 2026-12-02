@@ -51,6 +51,7 @@ struct TypingView: View {
     @State private var caretVisible = false
     @State private var statsVisible = false
     @State private var isPersistingResult = false
+    @State private var activePersistenceToken = UUID()
     @State private var activeNativeAlert: TypingNativeAlert?
     @State private var pendingNativeAlerts: [TypingNativeAlert] = []
     @State private var presentedLiveEventIDs: Set<String> = []
@@ -133,7 +134,7 @@ struct TypingView: View {
     }
 
     private func accuracy() -> Int {
-        performanceState.accuracy(inputCount: userInput.count)
+        performanceState.accuracy()
     }
 
     private func grossWPM() -> Int {
@@ -574,6 +575,8 @@ struct TypingView: View {
 
     private func prepareSessionReset(clearLesson: Bool) {
         restartSequence += 1
+        activePersistenceToken = UUID()
+        isPersistingResult = false
         lessonGenerationTask?.cancel()
         entranceAnimationTask?.cancel()
         errorResetTask?.cancel()
@@ -895,7 +898,16 @@ struct TypingView: View {
                     finishTestIfNeeded(at: now)
                 }
 
-                try? await Task.sleep(for: .seconds(1))
+                let sleepDuration: Duration
+                if let started = testStartedAt {
+                    let elapsed = Date().timeIntervalSince(started)
+                    let nextTick = floor(elapsed) + 1.0
+                    let delta = max(0.05, nextTick - elapsed)
+                    sleepDuration = .milliseconds(Int((delta * 1000).rounded()))
+                } else {
+                    sleepDuration = .seconds(1)
+                }
+                try? await Task.sleep(for: sleepDuration)
             }
         }
         #if os(macOS)
@@ -1007,13 +1019,13 @@ struct TypingView: View {
     }
 
     private func processInput(from previousInput: String, to input: String) {
+        let now = Date()
         updateTypingMetrics(from: previousInput, to: input)
-        performanceState.noteTotalErrors(totalErrorCount, atSecond: currentElapsedSecond())
+        performanceState.noteTotalErrors(totalErrorCount, atSecond: currentElapsedSecond(at: now))
 
-        if input.isEmpty {
-            testStartedAt = nil
-        } else if testStartedAt == nil {
-            testStartedAt = Date()
+        if testStartedAt == nil, !input.isEmpty {
+            testStartedAt = now
+            liveNow = now
         }
 
         if currentIndex == textToType.count {
@@ -1021,21 +1033,38 @@ struct TypingView: View {
                 appendContinuationText()
                 return
             }
-            finishTest(at: Date())
+            if sessionSettings.errorMode == .word && !finalWordMatchesExpected(input: input) {
+                return
+            }
+            finishTest(at: now)
             return
         }
 
         if sessionSettings.quickEnd && input.count >= textToType.count {
-            finishTest(at: Date())
+            if sessionSettings.errorMode == .word && !finalWordMatchesExpected(input: input) {
+                return
+            }
+            finishTest(at: now)
             return
         }
 
-        finishTestIfNeeded(at: Date())
+        finishTestIfNeeded(at: now)
+    }
+
+    private func finalWordMatchesExpected(input: String) -> Bool {
+        let expectedWords = textToType.split(separator: " ")
+        let typedWords = input.split(separator: " ")
+        guard let expectedLast = expectedWords.last, let typedLast = typedWords.last else {
+            return true
+        }
+        return String(typedLast) == String(expectedLast)
     }
 
     private func finishTestIfNeeded(at now: Date) {
-        guard usesTimeCap, testStartedAt != nil, !testFinished, !isPersistingResult else { return }
-        guard remainingTimeSeconds <= 0 else { return }
+        guard usesTimeCap, let started = testStartedAt, !testFinished, !isPersistingResult else { return }
+        let elapsed = Int(now.timeIntervalSince(started))
+        let remaining = max(0, sessionSettings.timeLimit - elapsed)
+        guard remaining <= 0 else { return }
         finishTest(at: now)
     }
 
@@ -1100,6 +1129,8 @@ struct TypingView: View {
         let contributesToAdaptiveProfile = draftResult.modeDescriptor.contributesToAdaptiveProfile
         let autoRestart = sessionSettings.autoRestart
         let modelContainer = modelContext.container
+        let persistenceToken = UUID()
+        activePersistenceToken = persistenceToken
         isPersistingResult = true
         pendingAdaptiveDraft = contributesToAdaptiveProfile ? draftResult : nil
         sessionStatusMessage = "Saving session…"
@@ -1115,6 +1146,7 @@ struct TypingView: View {
                 let savedSession = try await historyStore.saveDraft(draftResult)
                 await MainActor.run {
                     appState.appendTrainingHistorySession(savedSession)
+                    guard activePersistenceToken == persistenceToken else { return }
                     pendingAdaptiveDraft = nil
                     sessionStatusMessage = nil
                     isPersistingResult = false
@@ -1124,6 +1156,7 @@ struct TypingView: View {
                 }
             } catch {
                 await MainActor.run {
+                    guard activePersistenceToken == persistenceToken else { return }
                     pendingAdaptiveDraft = nil
                     sessionStatusMessage = "Could not save session locally."
                     isPersistingResult = false
@@ -1217,6 +1250,16 @@ struct TypingView: View {
         .onAppear {
             restart()
             isInputFocused = true
+        }
+        .onChange(of: appState.trainingHistoryLoadState) { _, newState in
+            guard newState == .loaded,
+                  isIdle,
+                  !hasSessionInProgress,
+                  !testFinished,
+                  sessionSettings.isLearningMode else {
+                return
+            }
+            restart()
         }
         .onDisappear {
             lessonGenerationTask?.cancel()
@@ -1547,7 +1590,7 @@ struct TypingView: View {
     private func playBundledSound(candidates: [String]) {
         #if os(macOS)
         let volume = Float(sessionSettings.soundVolume)
-        for name in candidates {
+        for name in candidates.shuffled() {
             if let soundURL = resolvedSoundURL(named: name) {
                 soundPool.play(url: soundURL, name: name, volume: volume)
                 return
@@ -1628,10 +1671,12 @@ struct TypingView: View {
         for offset in previousInput.count..<upperBound {
             let typedCharacter = inputCharacters[offset]
             let expectedCharacter = targetCharacters[offset]
+            performanceState.totalAttemptedKeystrokes += 1
             if charactersMatchForTyping(typedCharacter, expectedCharacter) {
                 performanceState.correctCharsCount += 1
             } else {
                 performanceState.incorrectCharsCount += 1
+                performanceState.totalIncorrectKeystrokes += 1
             }
         }
     }
@@ -1965,8 +2010,7 @@ struct TypingView: View {
         let currentInputCharacters = Array(userInput)
         let shouldRebuildStorage =
             forceFullRefresh ||
-            textStorage.string != textToType ||
-            textStorage.length != fullTextCharacters.count
+            textStorage.string != textToType
 
         if shouldRebuildStorage {
             textStorage.setAttributedString(
@@ -1991,8 +2035,22 @@ struct TypingView: View {
             return
         }
 
+        // Map Character offsets to UTF-16 ranges so non-BMP / composed clusters never throw NSRangeException.
+        var stringIndex = textToType.startIndex
+        var charPos = 0
+        while charPos < dirtyStart, stringIndex < textToType.endIndex {
+            stringIndex = textToType.index(after: stringIndex)
+            charPos += 1
+        }
+
         textStorage.beginEditing()
         for offset in dirtyStart..<dirtyEnd {
+            guard stringIndex < textToType.endIndex else { break }
+            let nextIndex = textToType.index(after: stringIndex)
+            let utf16Location = stringIndex.utf16Offset(in: textToType)
+            let utf16Length = nextIndex.utf16Offset(in: textToType) - utf16Location
+            let nsRange = NSRange(location: utf16Location, length: utf16Length)
+
             var attributes = baseAttributes
             let character = fullTextCharacters[offset]
             if offset < currentInputCharacters.count {
@@ -2010,7 +2068,10 @@ struct TypingView: View {
                 attributes[.foregroundColor] = untypedTextNSColor
             }
 
-            textStorage.setAttributes(attributes, range: NSRange(location: offset, length: 1))
+            if nsRange.location + nsRange.length <= textStorage.length {
+                textStorage.setAttributes(attributes, range: nsRange)
+            }
+            stringIndex = nextIndex
         }
         textStorage.endEditing()
 
@@ -2047,9 +2108,9 @@ struct TypingView: View {
         }
     }
 
-    private func currentElapsedSecond() -> Int? {
+    private func currentElapsedSecond(at now: Date = Date()) -> Int? {
         guard let started = testStartedAt else { return nil }
-        return max(0, Int((testFinishedAt ?? liveNow).timeIntervalSince(started)))
+        return max(0, Int((testFinishedAt ?? now).timeIntervalSince(started)))
     }
 
     private func recordMetricPointIfNeeded() {
@@ -2060,7 +2121,7 @@ struct TypingView: View {
             accuracy: Double(accuracy()),
             errorCount: performanceState.errorCountsBySecond[second, default: 0],
             correctCharsSnapshot: performanceState.correctCharsCount,
-            attemptedCharsSnapshot: userInput.count + performanceState.strictRejectCount
+            attemptedCharsSnapshot: max(1, performanceState.totalAttemptedKeystrokes)
         )
         performanceState.recordMetricPoint(point)
     }
@@ -2535,11 +2596,6 @@ struct TypingView: View {
                     .font(Typo.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-            } else if let correction = feedback.correctionHotspots.first {
-                Text("Fix \(correction.pair) ×\(correction.count)")
-                .font(Typo.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
             } else if let transition = feedback.topTransitions.first {
                 Text("Slow \(transition.fromKey.uppercased())\(transition.toKey.uppercased())")
                     .font(Typo.caption)
@@ -2613,10 +2669,22 @@ struct TypingView: View {
     }
 
     private func bestObservedSpeedWPM(for key: String) -> Double? {
-        resultTelemetryPayload?.keyStats
+        let historicalBest = adaptiveHistorySnapshots
+            .compactMap { $0.adaptivePayload?.keyStats }
+            .flatMap { $0 }
             .filter { $0.key == key }
             .compactMap(speedWPM(from:))
             .max()
+        let currentBest = resultTelemetryPayload?.keyStats
+            .filter { $0.key == key }
+            .compactMap(speedWPM(from:))
+            .max()
+        switch (historicalBest, currentBest) {
+        case let (a?, b?): return max(a, b)
+        case let (a?, nil): return a
+        case let (nil, b?): return b
+        case (nil, nil): return nil
+        }
     }
 
     private func speedString(from speed: Double?) -> String {
@@ -2809,7 +2877,7 @@ struct TypingView: View {
                 let expectedWords = textToType.split(separator: " ")
                 let currentExpectedWord = wordIndex < expectedWords.count ? String(expectedWords[wordIndex]) : ""
                 let currentTypedWord = userInput.split(separator: " ").last.map(String.init) ?? ""
-                return currentTypedWord.lowercased() == currentExpectedWord.lowercased()
+                return currentTypedWord == currentExpectedWord
             }
             return expectedChar != " "
         }
@@ -2823,14 +2891,7 @@ struct TypingView: View {
     }
 
     private func charactersMatchForTyping(_ typed: Character, _ expected: Character) -> Bool {
-        let typedString = String(typed)
-        let expectedString = String(expected)
-        if typedString.count == 1, expectedString.count == 1,
-           typedString.rangeOfCharacter(from: .letters) != nil,
-           expectedString.rangeOfCharacter(from: .letters) != nil {
-            return typedString.lowercased() == expectedString.lowercased()
-        }
-        return typed == expected
+        typed == expected
     }
 }
 
@@ -3028,9 +3089,11 @@ private struct TypingSessionPerformanceState {
     var incorrectCharsCount = 0
     var correctWordsCountSnapshot = 0
     var strictRejectCount = 0
+    var totalAttemptedKeystrokes = 0
+    var totalIncorrectKeystrokes = 0
 
     var totalErrorCount: Int {
-        incorrectCharsCount + strictRejectCount
+        totalIncorrectKeystrokes + strictRejectCount
     }
 
     var hasProgress: Bool {
@@ -3038,11 +3101,27 @@ private struct TypingSessionPerformanceState {
     }
 
     var consistencyRate: Int {
-        let speeds = metricPoints.map(\.wpm)
-        guard speeds.count > 1 else { return 100 }
-        let mean = speeds.reduce(0, +) / Double(speeds.count)
+        guard metricPoints.count > 1 else { return 100 }
+        var instantaneousSpeeds: [Double] = []
+        instantaneousSpeeds.reserveCapacity(metricPoints.count)
+        for index in metricPoints.indices {
+            let point = metricPoints[index]
+            if index == 0 {
+                if point.second > 0 {
+                    let chars = Double(point.correctCharsSnapshot)
+                    instantaneousSpeeds.append(((chars / 5.0) / Double(point.second)) * 60.0)
+                }
+            } else {
+                let prev = metricPoints[index - 1]
+                let dt = max(1, point.second - prev.second)
+                let dc = max(0, point.correctCharsSnapshot - prev.correctCharsSnapshot)
+                instantaneousSpeeds.append(((Double(dc) / 5.0) / Double(dt)) * 60.0)
+            }
+        }
+        guard instantaneousSpeeds.count > 1 else { return 100 }
+        let mean = instantaneousSpeeds.reduce(0, +) / Double(instantaneousSpeeds.count)
         guard mean > 0 else { return 0 }
-        let variance = speeds.map { pow($0 - mean, 2) }.reduce(0, +) / Double(speeds.count)
+        let variance = instantaneousSpeeds.map { pow($0 - mean, 2) }.reduce(0, +) / Double(instantaneousSpeeds.count)
         let stdDev = sqrt(variance)
         return max(0, min(100, Int((1 - (stdDev / mean)) * 100)))
     }
@@ -3056,25 +3135,28 @@ private struct TypingSessionPerformanceState {
         incorrectCharsCount = 0
         correctWordsCountSnapshot = 0
         strictRejectCount = 0
+        totalAttemptedKeystrokes = 0
+        totalIncorrectKeystrokes = 0
     }
 
-    func accuracy(inputCount: Int) -> Int {
-        guard inputCount > 0 else { return 100 }
-        let score = Double(correctCharsCount) / Double(inputCount)
+    func accuracy() -> Int {
+        guard totalAttemptedKeystrokes > 0 else { return 100 }
+        let correctKeystrokes = max(0, totalAttemptedKeystrokes - totalIncorrectKeystrokes - strictRejectCount)
+        let score = Double(correctKeystrokes) / Double(totalAttemptedKeystrokes)
         return Int((score * 100).rounded(.toNearestOrAwayFromZero))
     }
 
     func grossWPM(inputCount: Int, duration: TimeInterval) -> Int {
         guard duration > 0 else { return 0 }
-        let avgEnglishWordLength = 5.5
-        let rawKeystrokes = inputCount + strictRejectCount
+        let avgEnglishWordLength = 5.0
+        let rawKeystrokes = max(inputCount + strictRejectCount, totalAttemptedKeystrokes)
         let wordsTyped = Double(rawKeystrokes) / avgEnglishWordLength
         return Int((wordsTyped / duration) * 60)
     }
 
     func netWPM(duration: TimeInterval) -> Int {
         guard duration > 0 else { return 0 }
-        let avgEnglishWordLength = 5.5
+        let avgEnglishWordLength = 5.0
         let wordsTyped = Double(correctCharsCount) / avgEnglishWordLength
         return Int((wordsTyped / duration) * 60)
     }
@@ -3090,6 +3172,7 @@ private struct TypingSessionPerformanceState {
 
     mutating func noteStrictReject(atSecond second: Int?) {
         strictRejectCount += 1
+        totalAttemptedKeystrokes += 1
         lastErrorCount = totalErrorCount
         if let second {
             errorSeconds.insert(second)
@@ -3238,8 +3321,6 @@ private final class SoundEffectPool {
     private var playersByName: [String: [AVAudioPlayer]] = [:]
 
     func play(url: URL, name: String, volume: Float) {
-        pruneIdlePlayers(for: name)
-
         if let index = playersByName[name]?.firstIndex(where: { !$0.isPlaying }) {
             let player = playersByName[name]![index]
             player.volume = volume
@@ -3269,13 +3350,6 @@ private final class SoundEffectPool {
         player.prepareToPlay()
         player.play()
         playersByName[name, default: []].append(player)
-    }
-
-    private func pruneIdlePlayers(for name: String) {
-        playersByName[name]?.removeAll(where: { !$0.isPlaying })
-        if playersByName[name]?.isEmpty == true {
-            playersByName[name] = nil
-        }
     }
 }
 

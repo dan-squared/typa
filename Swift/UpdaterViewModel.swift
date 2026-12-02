@@ -4,9 +4,13 @@ import Combine
 import Sparkle
 #endif
 
+@MainActor
 final class UpdaterViewModel: ObservableObject {
+    @Published var canCheckForUpdates = false
+
     #if canImport(Sparkle)
     private let updaterController: SPUStandardUpdaterController
+    private var cancellable: AnyCancellable?
 
     var updater: SPUUpdater {
         updaterController.updater
@@ -15,12 +19,18 @@ final class UpdaterViewModel: ObservableObject {
 
     init() {
         #if canImport(Sparkle)
-        // Initializes Sparkle's standard updater controller when the dependency is available.
         updaterController = SPUStandardUpdaterController(
             startingUpdater: true,
             updaterDelegate: nil,
             userDriverDelegate: nil
         )
+        canCheckForUpdates = updaterController.updater.canCheckForUpdates
+        cancellable = updaterController.updater
+            .publisher(for: \.canCheckForUpdates)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] value in
+                self?.canCheckForUpdates = value
+            }
         #endif
     }
 

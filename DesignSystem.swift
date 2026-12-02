@@ -75,8 +75,8 @@ struct DesignColors {
 
     var warning: Color {
         colorScheme == .dark
-            ? Color(red: 0.52, green: 0.72, blue: 1.0)
-            : Color(red: 0.20, green: 0.45, blue: 0.82)
+            ? Color(red: 1.0, green: 0.70, blue: 0.25)
+            : Color(red: 0.85, green: 0.48, blue: 0.05)
     }
 
     var error: Color {

@@ -522,7 +522,12 @@ enum TypingResultRecovery {
 
         let derivedWordsFromInput = normalizedRawInput.split(whereSeparator: \.isWhitespace).count
         let derivedWordsFromDuration = Int(((max(duration, 0) / 60.0) * max(1, normalizedWPM)).rounded())
-        let normalizedWords = max(1, max(words, max(derivedWordsFromInput, derivedWordsFromDuration)))
+        let normalizedWords: Int
+        if words > 0 {
+            normalizedWords = words
+        } else {
+            normalizedWords = max(1, max(derivedWordsFromInput, derivedWordsFromDuration))
+        }
 
         let normalizedDuration: TimeInterval
         if duration.isFinite, duration > 0 {
@@ -566,9 +571,8 @@ enum TypingResultRecovery {
             partial + stat.hitCount + stat.missCount
         }
         let uniqueKeys = Set(payload.keyStats.map(\.key)).count
-        let fastestRecordedTime = payload.keyStats.compactMap(\.timeToTypeMS).min()
 
-        if draft.duration < 12 || totalAttempts < 24 {
+        if totalAttempts < 24 || (draft.duration < 6 && totalAttempts < 40) {
             return .sessionTooShort
         }
 
@@ -576,7 +580,7 @@ enum TypingResultRecovery {
             return .insufficientKeyVariety
         }
 
-        if draft.wpm > 220 || (fastestRecordedTime.map { $0 < 40 } ?? false) {
+        if draft.wpm > 220 {
             return .unrealisticSpeed
         }
 
@@ -708,7 +712,9 @@ enum TypingResultRecovery {
     }
 
     nonisolated private static func encodePayload(_ payload: AdaptiveSessionPayload) -> String? {
-        guard let data = try? JSONEncoder().encode(payload) else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(payload) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -724,7 +730,7 @@ struct AdaptiveProgressStore: Sendable {
     private(set) var adaptiveHistoryResults: [AdaptiveHistoryResult] = []
     private(set) var lastLessonFeedback: AdaptiveLastLessonFeedback?
 
-    private var dailyGoalMinutes: Int
+    var dailyGoalMinutes: Int
     private var learningDays: Set<Date> = []
     private var practiceDurationByDay: [Date: TimeInterval] = [:]
     private var unlockedKeys: Set<String> = []
@@ -807,7 +813,7 @@ struct AdaptiveProgressStore: Sendable {
             }
         }
 
-        let streak = streakDays
+        let streak = streakLength(endingAtOrBefore: session.date)
         if streak >= 3,
            emittedStreaks.insert(streak).inserted {
             events.append(
@@ -821,10 +827,17 @@ struct AdaptiveProgressStore: Sendable {
         }
     }
 
-    nonisolated var streakDays: Int {
+    nonisolated private func streakLength(endingAtOrBefore referenceDate: Date) -> Int {
         guard !learningDays.isEmpty else { return 0 }
-
-        var day = calendar.startOfDay(for: .now)
+        let startDay = calendar.startOfDay(for: referenceDate)
+        var day = startDay
+        if !learningDays.contains(day) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: startDay),
+                  learningDays.contains(yesterday) else {
+                return 0
+            }
+            day = yesterday
+        }
         var streak = 0
         while learningDays.contains(day) {
             streak += 1
@@ -832,6 +845,10 @@ struct AdaptiveProgressStore: Sendable {
             day = previous
         }
         return streak
+    }
+
+    nonisolated var streakDays: Int {
+        streakLength(endingAtOrBefore: .now)
     }
 
     nonisolated var dailyGoal: TrainingGoalSnapshot {
@@ -911,6 +928,7 @@ enum AdaptiveTrainingRuntimeBuilder {
         dailyGoalMinutes: Int = AppSettings.default.dailyGoalMinutes
     ) -> AdaptiveProgressStore {
         var progressStore = existing
+        progressStore.dailyGoalMinutes = dailyGoalMinutes
         for session in sessionsOrderedByDateIfNeeded(
             sessions.compactMap { TypingResultRecovery.normalizedTrainingProfileSession($0) }
         ) {

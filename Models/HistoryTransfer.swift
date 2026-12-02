@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct HistoryTransferDeduplicationKey: Hashable, Sendable {
@@ -14,7 +15,7 @@ struct HistoryTransferDeduplicationKey: Hashable, Sendable {
 
 extension HistoryTransferDeduplicationKey {
     nonisolated var stableID: String {
-        [
+        let canonical = [
             String(timestampMS),
             mode,
             String(durationMS),
@@ -25,6 +26,8 @@ extension HistoryTransferDeduplicationKey {
             String(errors),
             adaptivePayloadJSON ?? ""
         ].joined(separator: "|")
+        let digest = SHA256.hash(data: Data(canonical.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 }
 

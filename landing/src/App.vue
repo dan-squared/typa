@@ -1,39 +1,73 @@
 <script setup>
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import gsap from 'gsap'
 
 const isAboutOpen = ref(false)
 const isMobile = ref(false)
+let galleryEl = null
+let scrollTween = null
+let revealTimeline = null
+
+const handleMouseEnter = () => {
+  if (scrollTween) {
+    gsap.to(scrollTween, { timeScale: 0.3, duration: 0.6, ease: 'power2.out' })
+  }
+}
+
+const handleMouseLeave = () => {
+  if (scrollTween) {
+    gsap.to(scrollTween, { timeScale: 1, duration: 0.6, ease: 'power2.out' })
+  }
+}
+
+const handleKeydown = (event) => {
+  if (event.key === 'Escape' && isAboutOpen.value) {
+    isAboutOpen.value = false
+  }
+}
 
 onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
   isMobile.value = window.matchMedia('(max-width: 1024px)').matches || ('ontouchstart' in window)
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  if (prefersReducedMotion) {
+    return
+  }
 
   nextTick(() => {
-    const reveal = gsap.timeline({ defaults: { ease: 'power3.out', force3D: true } })
+    revealTimeline = gsap.timeline({ defaults: { ease: 'power3.out', force3D: true } })
 
-    reveal.fromTo('.gallery-item',
-      { y: 40, opacity: 0 },
-      { y: 0, opacity: 1, duration: 0.8, stagger: 0.08 }
-    )
+    revealTimeline.from('.gallery-item', {
+      y: 28,
+      opacity: 0,
+      duration: 0.7,
+      stagger: 0.08,
+      clearProps: 'transform,opacity'
+    })
 
-    reveal.fromTo('.bottom-left > *',
-      { y: 20, opacity: 0 },
-      { y: 0, opacity: 1, duration: 0.6, stagger: 0.05 },
-      '-=0.5'
-    )
+    revealTimeline.from('.bottom-left > *', {
+      y: 16,
+      opacity: 0,
+      duration: 0.5,
+      stagger: 0.05,
+      clearProps: 'transform,opacity'
+    }, '-=0.45')
 
-    reveal.fromTo('.bottom-right > *',
-      { y: 10, opacity: 0 },
-      { y: 0, opacity: 1, duration: 0.4, stagger: 0.04 },
-      '-=0.4'
-    )
+    revealTimeline.from('.bottom-right > *', {
+      y: 10,
+      opacity: 0,
+      duration: 0.4,
+      stagger: 0.04,
+      clearProps: 'transform,opacity'
+    }, '-=0.35')
 
     // Infinite Gallery Loop: desktop only (mobile uses native touch scroll)
     if (!isMobile.value) {
-      const galleryEl = document.querySelector('.gallery-inner')
+      galleryEl = document.querySelector('.gallery-inner')
       if (galleryEl) {
         const totalWidth = galleryEl.scrollWidth / 2
-        const scrollTween = gsap.to(galleryEl, {
+        scrollTween = gsap.to(galleryEl, {
           x: -totalWidth,
           duration: 40,
           ease: 'none',
@@ -41,21 +75,29 @@ onMounted(() => {
           delay: 0.8
         })
 
-        galleryEl.addEventListener('mouseenter', () => {
-          gsap.to(scrollTween, { timeScale: 0.3, duration: 0.6, ease: 'power2.out' })
-        })
-        galleryEl.addEventListener('mouseleave', () => {
-          gsap.to(scrollTween, { timeScale: 1, duration: 0.6, ease: 'power2.out' })
-        })
+        galleryEl.addEventListener('mouseenter', handleMouseEnter)
+        galleryEl.addEventListener('mouseleave', handleMouseLeave)
       }
     }
   })
 })
 
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (galleryEl) {
+    galleryEl.removeEventListener('mouseenter', handleMouseEnter)
+    galleryEl.removeEventListener('mouseleave', handleMouseLeave)
+  }
+  revealTimeline?.kill()
+  scrollTween?.kill()
+})
+
 const toggleAbout = () => {
   isAboutOpen.value = !isAboutOpen.value
-  if (isAboutOpen.value) {
-    gsap.fromTo('.about-overlay', { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.5, ease: 'power3.out' })
+  if (isAboutOpen.value && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    nextTick(() => {
+      gsap.fromTo('.about-overlay', { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: 'power3.out' })
+    })
   }
 }
 </script>
@@ -87,7 +129,7 @@ const toggleAbout = () => {
       <div class="bottom-left">
         <div class="logo">
           <img src="./assets/typa dark.png" alt="Typa Icon" class="logo-icon" />
-          Typa<span class="logo-cursor"></span>
+          Typa
         </div>
 
         <h1 class="headline">Typing practice, reimagined for Mac.</h1>
@@ -97,12 +139,12 @@ const toggleAbout = () => {
         </p>
 
         <div class="cta-row">
-          <a href="./Typa.dmg" class="download-btn">
-            <svg width="14" height="14" viewBox="0 0 549.875 549.876" fill="currentColor">
+          <a href="https://github.com/dan-squared/typa/releases/latest" target="_blank" rel="noopener noreferrer" class="download-btn">
+            <svg width="14" height="14" viewBox="0 0 549.875 549.876" fill="currentColor" aria-hidden="true">
               <path d="M340.535,104.42c13.881-13.874,24.125-29.07,30.735-45.594c6.389-16.524,9.584-31.5,9.584-44.945c0-0.875-0.056-1.989-0.166-3.305c-0.116-1.316-0.165-2.411-0.165-3.305c-0.22-0.661-0.495-1.873-0.826-3.642c-0.33-1.756-0.605-2.968-0.826-3.629c-38.776,9.033-66.311,25.337-82.613,48.911c-16.524,23.789-25.117,52.1-25.778,84.927c14.755-1.328,26.211-3.188,34.37-5.612C316.747,124.249,328.638,116.323,340.535,104.42z"/>
               <path d="M452.892,359.868c-15.202-21.799-22.803-46.365-22.803-73.696c0-24.891,7.154-47.688,21.48-68.404c7.712-11.23,20.27-24.229,37.675-38.997c-11.456-14.094-22.913-25.104-34.369-33.048c-20.711-14.303-44.175-21.481-70.387-21.481c-15.643,0-34.7,3.758-57.173,11.243c-21.592,7.497-37.344,11.23-47.253,11.23c-7.49,0-22.692-3.305-45.606-9.914c-23.133-6.61-42.625-9.915-58.489-9.915c-37.895,0-69.18,15.863-93.85,47.595c-24.896,32.167-37.344,73.36-37.344,123.587c0,53.312,16.193,108.716,48.581,166.226c32.822,57.057,65.979,85.582,99.468,85.582c11.236,0,25.771-3.745,43.617-11.23c17.846-7.271,33.482-10.905,46.922-10.905c14.321,0,30.949,3.525,49.902,10.569c20.043,7.05,35.466,10.569,46.262,10.569c28.194,0,56.506-21.586,84.927-64.762c18.507-27.534,32.057-55.08,40.649-82.614C485.494,395.561,468.094,381.68,452.892,359.868z"/>
             </svg>
-            Download for MacOS
+            Download for macOS
           </a>
           <span class="version-tag">v0.1.0</span>
         </div>
@@ -110,17 +152,17 @@ const toggleAbout = () => {
 
       <nav class="bottom-right">
         <button @click="toggleAbout" class="social-link">Why Typa</button>
-        <a href="https://github.com/dan-squared/typa" target="_blank" class="social-link">GitHub</a>
-        <a href="https://x.com/Dan_cubed" target="_blank" class="social-link">X</a>
+        <a href="https://github.com/dan-squared/typa" target="_blank" rel="noopener noreferrer" class="social-link">GitHub</a>
+        <a href="https://x.com/Dan_cubed" target="_blank" rel="noopener noreferrer" class="social-link">X</a>
       </nav>
     </footer>
 
     <!-- Why Typa Overlay -->
-    <div v-if="isAboutOpen" class="about-overlay">
+    <div v-if="isAboutOpen" class="about-overlay" role="dialog" aria-modal="true" aria-labelledby="about-title">
       <button class="close-about" @click="toggleAbout">← Back</button>
 
       <div class="about-layout">
-        <h2 class="about-title">Why Typa</h2>
+        <h2 id="about-title" class="about-title">Why Typa</h2>
 
         <div class="about-columns">
           <div class="about-col">
@@ -145,50 +187,6 @@ const toggleAbout = () => {
 </template>
 
 <style scoped>
-.gallery-item, .bottom-left > *, .bottom-right > * {
-  opacity: 0;
-  will-change: transform, opacity;
-}
-
-/* ─── Loading ─── */
-.loading-screen {
-  position: fixed;
-  inset: 0;
-  z-index: 999;
-  background-color: var(--bg-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.loader-content {
-  display: flex;
-  align-items: baseline;
-}
-
-.loader-text {
-  font-family: 'Geist Pixel Line', monospace;
-  font-size: 48px;
-  font-weight: 500;
-  letter-spacing: -0.04em;
-  color: var(--text-primary);
-}
-
-.loader-cursor {
-  display: inline-block;
-  width: 3px;
-  height: 39px; /* Match the font size exactly */
-  background-color: var(--text-primary);
-  margin-left: 6px;
-  animation: cursor-blink 1s step-end infinite;
-  transform: translateY(4px); /* Align slightly down with the baseline */
-}
-
-@keyframes cursor-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
-
 /* ─── Page ─── */
 .page {
   min-height: 100vh;
@@ -272,20 +270,6 @@ const toggleAbout = () => {
   height: 0.85em;
   width: auto;
   border-radius: 6px;
-}
-
-.logo-cursor {
-  display: inline-block;
-  width: 3px;
-  height: 0.85em;
-  background-color: var(--text-primary);
-  margin-left: 2px;
-  animation: cursor-blink 1s step-end infinite;
-}
-
-@keyframes cursor-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
 }
 
 .headline {
@@ -502,6 +486,7 @@ const toggleAbout = () => {
   justify-content: center;
   align-items: center;
   padding: 40px;
+  overflow-y: auto;
 }
 
 .close-about {

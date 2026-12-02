@@ -250,12 +250,26 @@ The project includes unit tests under `TyperTests/`, currently covering:
 - result mode identifiers
 - font-size normalization
 
+## Installing Unsigned Releases
+
+Typa is intentionally distributed unsigned (no paid Apple Developer ID certificate).
+
+Requirements:
+- **macOS 26.2+** on **Apple Silicon**
+
+After dragging `Typa.app` from the DMG into `/Applications`:
+1. Clear the quarantine flag in Terminal:
+   ```bash
+   xattr -cr /Applications/Typa.app
+   ```
+2. Or open `Typa.app`, click **Done** on the Gatekeeper prompt, then go to **System Settings -> Privacy & Security** and click **Open Anyway**.
+
 ## Running The Project
 
 Requirements:
 
 - Xcode with macOS SwiftUI support
-- a macOS target environment
+- macOS 26.2+ (Apple Silicon)
 
 Open the project in Xcode and run the main app target.
 

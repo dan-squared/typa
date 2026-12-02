@@ -508,9 +508,15 @@ struct AdaptiveSessionRecorder: Sendable {
             reset()
             return
         }
+        // Keep stepEvents and rejectedEvents append-only so correctionHotspots,
+        // missCount, and missedDigraphs remain accurate after backspacing.
         acceptedEvents.removeAll { $0.cursorIndex >= cursorIndex }
-        rejectedEvents.removeAll { $0.cursorIndex >= cursorIndex }
-        stepEvents.removeAll { $0.cursorIndex >= cursorIndex }
+        if !acceptedEvents.isEmpty {
+            // Reset inter-keystroke timing baseline across a backspace edit so
+            // backspace hesitation is not attributed to the next retyped key.
+            let lastIndex = acceptedEvents.count - 1
+            acceptedEvents[lastIndex].timestamp = Date()
+        }
     }
 
     func makePayload(lesson: AdaptiveLessonState) -> AdaptiveSessionPayload {
@@ -533,17 +539,19 @@ struct AdaptiveSessionRecorder: Sendable {
         var previousTransitionKey: String?
 
         for event in acceptedEvents {
+            let isCleanHit = event.expected == event.typed
             if event.expected != " " {
                 var keyStat = keyStats[event.expected, default: MutableKeyStat()]
-                if event.expected == event.typed {
+                if isCleanHit {
                     keyStat.hitCount += 1
                 } else {
                     keyStat.missCount += 1
                 }
 
-                if let previousAccepted {
+                if isCleanHit, let previousAccepted, previousAccepted.expected == previousAccepted.typed {
                     let intervalMS = event.timestamp.timeIntervalSince(previousAccepted.timestamp) * 1000
-                    if intervalMS.isFinite, intervalMS > 0 {
+                    // Cap outlier pauses (> 2000ms) so mid-session breaks don't poison key EMA.
+                    if intervalMS.isFinite, intervalMS > 0, intervalMS <= 2_000 {
                         keyStat.sampleCount += 1
                         keyStat.totalTimeMS += intervalMS
 
@@ -906,6 +914,7 @@ enum AdaptiveTypingEngine {
 
     nonisolated static func encodedPayload(_ payload: AdaptiveSessionPayload) -> String? {
         let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(payload) else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -982,7 +991,7 @@ enum AdaptiveTypingEngine {
         let activeAlphabet = keyProfiles
             .filter(\.isIncluded)
             .map(\.key)
-        let readiness = averageReadiness(for: keyProfiles)
+        let readiness = averageReadiness(for: keyProfiles, recoverKeys: configuration.recoverKeys)
         let keyboard = keyboardLayout.snapshot(for: keyProfiles, results: results)
         let forecastResult = forecast(
             for: lessonSelection.forecastCandidates,
@@ -1044,7 +1053,7 @@ enum AdaptiveTypingEngine {
                 continue
             }
 
-            if (bestConfidence ?? 0) >= 1 {
+            if (bestConfidence ?? 0) >= 1 && profile.meetsAccuracyGate {
                 profile.state = .included
                 included.append(profile)
                 states[symbol] = .included
@@ -1053,9 +1062,13 @@ enum AdaptiveTypingEngine {
 
             let unlockAllowed: Bool
             if configuration.recoverKeys {
-                unlockAllowed = included.allSatisfy { ($0.confidence(targetWPM: configuration.targetWPM) ?? 0) >= 1 }
+                unlockAllowed = included.allSatisfy {
+                    ($0.confidence(targetWPM: configuration.targetWPM) ?? 0) >= 1 && $0.meetsAccuracyGate
+                }
             } else {
-                unlockAllowed = included.allSatisfy { ($0.bestConfidence(targetWPM: configuration.targetWPM) ?? 0) >= 1 }
+                unlockAllowed = included.allSatisfy {
+                    ($0.bestConfidence(targetWPM: configuration.targetWPM) ?? 0) >= 1 && $0.meetsAccuracyGate
+                }
             }
 
             if unlockAllowed {
@@ -1138,11 +1151,15 @@ enum AdaptiveTypingEngine {
         }
     }
 
-    nonisolated private static func averageReadiness(for keyProfiles: [AdaptiveKeyProfile]) -> Double {
+    nonisolated private static func averageReadiness(
+        for keyProfiles: [AdaptiveKeyProfile],
+        recoverKeys: Bool = true
+    ) -> Double {
         let readinessComponents = keyProfiles
             .filter(\.isIncluded)
-            .map { profile in
-                min(1, max(0, profile.confidence ?? 0))
+            .map { profile -> Double in
+                let rawConfidence = recoverKeys ? (profile.confidence ?? 0) : (profile.bestConfidence ?? 0)
+                return min(1, max(0, rawConfidence))
             }
         return readinessComponents.isEmpty
             ? 0
@@ -1153,10 +1170,16 @@ enum AdaptiveTypingEngine {
         for profile: AdaptiveMutableKeyProfile,
         configuration: AdaptiveTrainingConfiguration
     ) -> Double {
+        let speedConfidence: Double
         if configuration.recoverKeys {
-            return profile.confidence(targetWPM: configuration.targetWPM) ?? 0
+            speedConfidence = profile.confidence(targetWPM: configuration.targetWPM) ?? 0
+        } else {
+            speedConfidence = profile.bestConfidence(targetWPM: configuration.targetWPM) ?? 0
         }
-        return profile.bestConfidence(targetWPM: configuration.targetWPM) ?? 0
+        guard profile.meetsAccuracyGate else {
+            return min(speedConfidence, 0.92)
+        }
+        return speedConfidence
     }
 
     nonisolated private static func forecast(
@@ -1363,11 +1386,8 @@ enum AdaptiveTypingEngine {
                 forced: forcedKeys,
                 configuration: configuration
             )
-            let decorated = decorateWord(
-                baseWord,
-                capitalsProbability: configuration.capitalsProbability,
-                punctuationProbability: configuration.punctuationProbability,
-                hyphenatedWord: nextLessonWord(
+            let hyphenatedWord: String? = configuration.punctuationProbability > 0
+                ? nextLessonWord(
                     corpus: corpus,
                     wordPool: wordPool,
                     allowed: allowed,
@@ -1377,7 +1397,13 @@ enum AdaptiveTypingEngine {
                     configuration: configuration,
                     previousWord: baseWord,
                     generator: &generator
-                ),
+                )
+                : nil
+            let decorated = decorateWord(
+                baseWord,
+                capitalsProbability: configuration.capitalsProbability,
+                punctuationProbability: configuration.punctuationProbability,
+                hyphenatedWord: hyphenatedWord,
                 generator: &generator
             )
 
@@ -1427,7 +1453,10 @@ enum AdaptiveTypingEngine {
             minimumCandidateCount = 24
         }
 
-        while words.count < minimumCandidateCount {
+        let maxAttempts = minimumCandidateCount * 12
+        var attempts = 0
+        while words.count < minimumCandidateCount, attempts < maxAttempts {
+            attempts += 1
             let pseudoWord = corpus.generatePseudoWord(
                 allowed: allowed,
                 focused: focused,
@@ -2422,6 +2451,12 @@ private struct AdaptiveMutableKeyProfile: Sendable {
         samples.append(AdaptiveLessonSample(date: date, filteredTimeMS: filtered))
     }
 
+    nonisolated var meetsAccuracyGate: Bool {
+        let total = hits + misses
+        guard total >= 4 else { return total > 0 && misses == 0 }
+        return (Double(hits) / Double(total)) >= 0.90
+    }
+
     nonisolated func confidence(targetWPM: Double) -> Double? {
         guard let latestTimeMS else { return nil }
         return AdaptiveAggregate.targetTimeMS(targetWPM: targetWPM) / latestTimeMS
@@ -2645,7 +2680,8 @@ private struct AdaptiveKeyboardLayout {
         let intensity = Dictionary(uniqueKeysWithValues: keyProfiles.map { profile in
             let activity = Double(profile.samples + profile.hits + profile.misses)
             let weakness = profile.needScore
-            return (profile.key, activity > 0 ? min(1, (weakness * 0.7) + (activity / 120.0)) : weakness)
+            let raw = activity > 0 ? (weakness * 0.7) + (activity / 120.0) : weakness
+            return (profile.key, min(1, max(0, raw)))
         })
 
         var homeCount = 0.0
@@ -2677,9 +2713,9 @@ private struct AdaptiveKeyboardLayout {
                 transitionTotal += count
                 if from.hand == to.hand {
                     sameHandCount += count
-                }
-                if from.finger == to.finger {
-                    sameFingerCount += count
+                    if from.finger == to.finger {
+                        sameFingerCount += count
+                    }
                 }
             }
         }

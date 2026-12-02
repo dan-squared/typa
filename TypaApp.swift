@@ -74,16 +74,12 @@ struct TypaApp: App {
                 Button("Check for Updates…") {
                     updaterViewModel.checkForUpdates()
                 }
+                .disabled(!updaterViewModel.canCheckForUpdates)
             }
         }
         .modelContainer(sharedModelContainer)
         .commands {
             CommandMenu("Type Test") {
-                Button("New Practice") {
-                    appState.shouldRestart = true
-                }
-                .keyboardShortcut("n", modifiers: .command)
-
                 Button("Restart") {
                     appState.shouldRestart = true
                 }
@@ -99,6 +95,7 @@ struct TypaApp: App {
             .preferredColorScheme(appState.theme.colorScheme())
             .modelContainer(sharedModelContainer)
         }
+        .defaultSize(width: 960, height: 740)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
 
@@ -147,12 +144,20 @@ private extension TypaApp {
                     notice: nil
                 )
             } catch {
-                removeStoreFiles(at: storeURL)
+                let backedUp = quarantineStoreFiles(at: storeURL)
+                let backupNote = AppInfrastructureNotice(
+                    source: .history,
+                    kind: .warning,
+                    title: "History Reset",
+                    message: backedUp
+                        ? "Previous history could not be opened and was backed up before starting fresh."
+                        : "Previous history could not be opened and was reset for this launch."
+                )
 
                 do {
                     return HistoryStoreBootstrap(
                         container: try makePersistentHistoryContainer(storeURL: storeURL),
-                        notice: nil
+                        notice: backupNote
                     )
                 } catch {
                     return makeTemporaryOrInMemoryBootstrap(
@@ -248,6 +253,32 @@ private extension TypaApp {
             return try makeInMemoryHistoryContainer()
         } catch {
             fatalError("Emergency in-memory history container initialization failed: \(error.localizedDescription)")
+        }
+    }
+
+    static func quarantineStoreFiles(at storeURL: URL) -> Bool {
+        let fm = FileManager.default
+        let formatter = ISO8601DateFormatter()
+        let stamp = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let backupDir = storeURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("Backups", isDirectory: true)
+            .appendingPathComponent("History-\(stamp)", isDirectory: true)
+
+        do {
+            try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+            var movedAny = false
+            for suffix in ["", "-wal", "-shm"] {
+                let source = URL(fileURLWithPath: storeURL.path + suffix)
+                guard fm.fileExists(atPath: source.path) else { continue }
+                let dest = backupDir.appendingPathComponent(source.lastPathComponent)
+                try fm.moveItem(at: source, to: dest)
+                movedAny = true
+            }
+            return movedAny
+        } catch {
+            removeStoreFiles(at: storeURL)
+            return false
         }
     }
 
@@ -386,40 +417,12 @@ private struct PrimaryWindowRootView: View {
 
 private struct ProfileWindowRootView: View {
     @Bindable var appState: AppState
-    @Environment(\.dismissWindow) private var dismissWindow
-    @State private var hasValidatedPresentation = false
 
     var body: some View {
-        Group {
-            if hasValidatedPresentation {
-                AdaptiveAnalysisView(appState: appState)
-            } else {
-                Color.clear
+        AdaptiveAnalysisView(appState: appState)
+            .onAppear {
+                _ = appState.consumeProfileWindowOpenIntent()
             }
-        }
-        .onAppear {
-            validatePresentation()
-        }
-        .task {
-            // Delayed re-check: if the window was restored by macOS before
-            // onAppear could dismiss it, this catches it after the window
-            // system has fully settled.
-            guard !hasValidatedPresentation else { return }
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            guard !Task.isCancelled, !hasValidatedPresentation else { return }
-            validatePresentation()
-        }
-    }
-
-    private func validatePresentation() {
-        guard !hasValidatedPresentation else { return }
-
-        guard appState.consumeProfileWindowOpenIntent() else {
-            dismissWindow(id: "history")
-            return
-        }
-
-        hasValidatedPresentation = true
     }
 }
 

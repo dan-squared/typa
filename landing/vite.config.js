@@ -6,9 +6,9 @@ export default defineConfig({
   plugins: [
     vue()
   ],
-  base: './', // Ensures assets load correctly on GitHub Pages
+  base: '/',
   build: {
-    outDir: '../docs',
-    emptyOutDir: false // IMPORTANT: Keeps your DMG and appcast.xml safe!
+    outDir: 'dist',
+    emptyOutDir: true
   }
 })

@@ -44,16 +44,20 @@ struct SettingsBehaviorTests {
         #expect(appState.settings.fontSize == 42)
     }
 
+    @MainActor
     @Test
     func persistedLegacySoundPackFallsBackToOff() {
-        let persisted = PersistedAppSettings(keySoundPackRaw: "cream")
+        var persisted = PersistedAppSettings()
+        persisted.keySoundPackRaw = "cream"
 
         #expect(persisted.appSettings.keySoundPack == .off)
     }
 
+    @MainActor
     @Test
     func persistedLegacyKeyboardLayoutFallsBackToQwerty() {
-        let persisted = PersistedAppSettings(keyboardLayoutRaw: "dvorak")
+        var persisted = PersistedAppSettings()
+        persisted.keyboardLayoutRaw = "dvorak"
 
         #expect(persisted.appSettings.keyboardLayout == .qwerty)
     }

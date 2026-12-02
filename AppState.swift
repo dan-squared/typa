@@ -45,8 +45,11 @@ import SwiftData
         self.settings = Self.normalizedSettings(loadResult.settings)
         self.settingsLoadNotice = loadResult.notice
 
-        migrateLegacyErrorModeIfNeeded()
-        migrateLegacyCaretDefaultsIfNeeded()
+        let migratedErrorMode = migrateLegacyErrorModeIfNeeded()
+        let migratedCaret = migrateLegacyCaretDefaultsIfNeeded()
+        if migratedErrorMode || migratedCaret {
+            persistSettingsImmediately()
+        }
 
         WordCorpusCatalog.shared.prime()
         self.resourceLoadNotice = WordCorpusCatalog.shared.infrastructureNotice
@@ -341,19 +344,16 @@ private extension AppState {
                     settings: settings
                 )
 
-                return TrainingRuntimeUpdate(
-                    progressStore: progressStore,
-                    snapshot: runtimeSnapshot,
-                    profileSnapshot: AdaptiveTrainingProfileBuilder.build(
-                        runtime: runtimeSnapshot,
-                        language: language,
-                        settings: settings
-                    )
-                )
+                return (progressStore, runtimeSnapshot)
             }.value
             guard !Task.isCancelled else { return }
 
-            let snapshot = stabilizedTrainingRuntime(update.snapshot, previous: previousRuntime)
+            let snapshot = stabilizedTrainingRuntime(update.1, previous: previousRuntime)
+            let builtProfileSnapshot = AdaptiveTrainingProfileBuilder.build(
+                runtime: snapshot,
+                language: language,
+                settings: settings
+            )
             await MainActor.run {
                 let previousEventIDs = Set(previousRuntime.allEvents.map(\.id))
                 let previousSessionCount = previousRuntime.sessions.count
@@ -362,9 +362,9 @@ private extension AppState {
                     snapshot.sessions.count > previousSessionCount &&
                     abs((snapshot.sessions.last?.date ?? .distantPast).timeIntervalSinceNow) < 20
 
-                trainingProgressStore = update.progressStore
+                trainingProgressStore = update.0
                 trainingRuntime = snapshot
-                profileSnapshot = update.profileSnapshot
+                profileSnapshot = builtProfileSnapshot
                 lastTrainingHistoryInput = inputKey
                 lastTrainingRuntimeConfiguration = configuration
 
@@ -420,6 +420,9 @@ private extension AppState {
         }
 
         if configuration != lastTrainingRuntimeConfiguration {
+            if configuration.dailyGoalMinutes != lastTrainingRuntimeConfiguration?.dailyGoalMinutes {
+                return .rebuildStore
+            }
             return .reuseStore
         }
 
@@ -442,9 +445,10 @@ private extension AppState {
     ) -> AdaptiveTrainingRuntimeSnapshot {
         var stabilized = snapshot
         let previousAnalysisEvents = Dictionary(
-            uniqueKeysWithValues: previous.allEvents
+            previous.allEvents
                 .filter(isAnalysisDerivedEvent)
-                .map { (analysisEventIdentity($0), $0) }
+                .map { (analysisEventIdentity($0), $0) },
+            uniquingKeysWith: { first, _ in first }
         )
 
         stabilized.allEvents = snapshot.allEvents.map { event in
@@ -562,16 +566,22 @@ private extension AppState {
         }
     }
 
-    func migrateLegacyErrorModeIfNeeded() {
-        guard !UserDefaults.standard.bool(forKey: Self.errorModeMigrationKey) else { return }
+    @discardableResult
+    func migrateLegacyErrorModeIfNeeded() -> Bool {
+        guard !UserDefaults.standard.bool(forKey: Self.errorModeMigrationKey) else { return false }
+        var mutated = false
         if settings.errorMode == .letter {
             settings.errorMode = .off
+            mutated = true
         }
         UserDefaults.standard.set(true, forKey: Self.errorModeMigrationKey)
+        return mutated
     }
 
-    func migrateLegacyCaretDefaultsIfNeeded() {
-        guard !UserDefaults.standard.bool(forKey: Self.caretColorMigrationKey) else { return }
+    @discardableResult
+    func migrateLegacyCaretDefaultsIfNeeded() -> Bool {
+        guard !UserDefaults.standard.bool(forKey: Self.caretColorMigrationKey) else { return false }
+        var mutated = false
 
         let usedLegacyBlueDefault =
             settings.caretStyle == .bar &&
@@ -585,9 +595,11 @@ private extension AppState {
             settings.caretColorRed = 234.0 / 255.0
             settings.caretColorGreen = 51.0 / 255.0
             settings.caretColorBlue = 35.0 / 255.0
+            mutated = true
         }
 
         UserDefaults.standard.set(true, forKey: Self.caretColorMigrationKey)
+        return mutated
     }
 
     static func normalizedSettings(_ raw: AppSettings) -> AppSettings {

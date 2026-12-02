@@ -3,7 +3,9 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var appState: AppState
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var controlsVisible = true
+    @State private var isProfileHovered = false
     @State private var isSettingsHovered = false
     @State private var isRestartHovered = false
     @State private var restartSpinAngle = 0.0
@@ -15,6 +17,7 @@ struct ContentView: View {
                 .preferredColorScheme(appState.theme.colorScheme())
 
             if !appState.isShowingResults {
+                let dockVisible = controlsVisible && !appState.isFocusMode
                 HStack(spacing: Spacing.sm) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.45)) {
@@ -35,6 +38,21 @@ struct ContentView: View {
                     }
 
                     Button {
+                        appState.requestProfileWindowOpen()
+                        openWindow(id: "history")
+                    } label: {
+                        DockIconButton(
+                            systemImage: "chart.bar",
+                            isActiveAppearance: isProfileHovered
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open Profile (⌘P)")
+                    .onHover { hovering in
+                        isProfileHovered = hovering
+                    }
+
+                    Button {
                         openSettings()
                     } label: {
                         DockIconButton(
@@ -49,7 +67,8 @@ struct ContentView: View {
                     }
                 }
                 .padding(Spacing.md)
-                .opacity(controlsVisible && !appState.isFocusMode ? 1 : 0)
+                .opacity(dockVisible ? 1 : 0)
+                .allowsHitTesting(dockVisible)
                 .animation(Motion.hover, value: controlsVisible)
                 .animation(Motion.structural, value: appState.isFocusMode)
                 .animation(Motion.structural, value: isSettingsHovered)
@@ -58,6 +77,7 @@ struct ContentView: View {
         .contentShape(Rectangle())
         .onChange(of: appState.practiceChangeTick, initial: false) { _, _ in
             controlsRestoreTask?.cancel()
+            isProfileHovered = false
             isSettingsHovered = false
             isRestartHovered = false
             withAnimation(Motion.press) {
