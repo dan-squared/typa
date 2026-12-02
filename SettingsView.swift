@@ -509,6 +509,7 @@ struct AppearanceSettingsTab: View {
 
 struct AudioDataSettingsTab: View {
     @Environment(AppState.self) private var appState
+    @EnvironmentObject private var updaterViewModel: UpdaterViewModel
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openWindow) private var openWindow
     @Binding var settings: AppSettings
@@ -588,6 +589,24 @@ struct AudioDataSettingsTab: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+
+            Section("Updates") {
+                HStack {
+                    Text("Version")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(updaterViewModel.appVersionLabel)
+                        .font(Typo.body)
+                        .monospacedDigit()
+                }
+
+                Toggle("Automatically check for updates", isOn: $updaterViewModel.automaticallyChecksForUpdates)
+
+                Button("Check for Updates…") {
+                    updaterViewModel.checkForUpdates()
+                }
+                .disabled(!updaterViewModel.canCheckForUpdates)
             }
         }
         .formStyle(.grouped)

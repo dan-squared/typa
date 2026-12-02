@@ -481,7 +481,12 @@ struct AdaptiveAnalysisView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let latestEvent {
+            if !visibleProfile.analysis.lessonSummary.isEmpty {
+                Text(visibleProfile.analysis.lessonSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            } else if let latestEvent {
                 Text("\(latestEvent.title): \(latestEvent.detail)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -625,6 +630,7 @@ struct AdaptiveAnalysisView: View {
 
                     Spacer()
 
+                    let engineProfile = visibleProfile.analysis.allKeys.first(where: { $0.key == detail.key })
                     HStack(spacing: 24) {
                         inspectorStat("Speed", speedText(fromMS: detail.latestTimeMS))
                         inspectorStat("Best", speedText(fromMS: detail.bestTimeMS))
@@ -634,6 +640,18 @@ struct AdaptiveAnalysisView: View {
                                 ? "\(Int((detail.accuracy * 100).rounded()))%"
                                 : "—"
                         )
+                        if let engineProfile, engineProfile.samples > 0 {
+                            inspectorStat(
+                                "Stability",
+                                String(format: "%.1fd", engineProfile.stabilityDays)
+                            )
+                            inspectorStat(
+                                "Retention",
+                                engineProfile.isDueForReview
+                                    ? "Review"
+                                    : "\(Int((engineProfile.retrievability * 100).rounded()))%"
+                            )
+                        }
                     }
                 }
 

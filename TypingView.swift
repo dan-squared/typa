@@ -747,7 +747,7 @@ struct TypingView: View {
         cachedLayoutKey = nil
         #endif
         appState.isShowingResults = false
-        appState.isTypingActive = true
+        appState.isTypingActive = false
         DispatchQueue.main.async {
             isInputFocused = true
         }
@@ -924,8 +924,12 @@ struct TypingView: View {
         .focusable(!testFinished)
         .focused($isInputFocused)
         .focusEffectDisabled()
-        .onKeyPress(KeyEquivalent("\u{7F}"), phases: .down.union(.repeat)) { _ in
+        .onKeyPress(KeyEquivalent("\u{7F}"), phases: .down.union(.repeat)) { keyPress in
             guard !testFinished, !isGeneratingLesson, !isPersistingResult, !userInput.isEmpty else { return .ignored }
+            if keyPress.modifiers.contains(.option) {
+                deleteLastTypedWord()
+                return .handled
+            }
             let previousInput = userInput
             userInput.removeLast()
             recordCorrectionSteps(from: previousInput, to: userInput, at: Date())
@@ -935,6 +939,10 @@ struct TypingView: View {
             return .handled
         }
         .onKeyPress(.return, phases: .down.union(.repeat)) { _ in
+            if testFinished && !isPersistingResult && !isGeneratingLesson {
+                advanceToNextSession()
+                return .handled
+            }
             guard !testFinished, !isGeneratingLesson, !isPersistingResult else { return .ignored }
             playKeySound(for: .enter)
             return .handled
@@ -977,8 +985,7 @@ struct TypingView: View {
             }
             userInput += newChar
             processInput(from: previousInput, to: userInput)
-            if sessionSettings.errorMode == .letter,
-               let expectedCharacter,
+            if let expectedCharacter,
                !charactersMatchForTyping(typedCharacter, expectedCharacter) {
                 playErrorFeedback()
             }
@@ -1005,6 +1012,7 @@ struct TypingView: View {
     }
 
     private func deleteLastTypedWord() {
+        guard !userInput.isEmpty else { return }
         let previousInput = userInput
         let trimmed = userInput.trimmingCharacters(in: .whitespaces)
         if let lastSpace = trimmed.lastIndex(of: " ") {
@@ -1020,6 +1028,10 @@ struct TypingView: View {
 
     private func processInput(from previousInput: String, to input: String) {
         let now = Date()
+        if !input.isEmpty,
+           sessionStatusMessage == "Session cancelled." || sessionStatusMessage == "Fix the last word to finish." {
+            sessionStatusMessage = nil
+        }
         updateTypingMetrics(from: previousInput, to: input)
         performanceState.noteTotalErrors(totalErrorCount, atSecond: currentElapsedSecond(at: now))
 
@@ -1034,6 +1046,8 @@ struct TypingView: View {
                 return
             }
             if sessionSettings.errorMode == .word && !finalWordMatchesExpected(input: input) {
+                sessionStatusMessage = "Fix the last word to finish."
+                playErrorFeedback()
                 return
             }
             finishTest(at: now)
@@ -1042,6 +1056,8 @@ struct TypingView: View {
 
         if sessionSettings.quickEnd && input.count >= textToType.count {
             if sessionSettings.errorMode == .word && !finalWordMatchesExpected(input: input) {
+                sessionStatusMessage = "Fix the last word to finish."
+                playErrorFeedback()
                 return
             }
             finishTest(at: now)

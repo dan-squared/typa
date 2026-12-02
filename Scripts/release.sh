@@ -24,6 +24,7 @@ xcodebuild archive \
   -project Typa.xcodeproj -scheme Typer -configuration Release \
   -archivePath "$ARCHIVE" \
   INFOPLIST_KEY_SUFeedURL="$FEED_URL" \
+  ENABLE_HARDENED_RUNTIME=NO \
   DEVELOPMENT_TEAM="" \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY=- \

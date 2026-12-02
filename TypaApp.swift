@@ -102,6 +102,7 @@ struct TypaApp: App {
         Settings {
             AppSceneRoot(appState: appState) {
                 SettingsView(appState: appState)
+                    .environmentObject(updaterViewModel)
                     .withDesignSystem()
             }
             .preferredColorScheme(appState.theme.colorScheme())

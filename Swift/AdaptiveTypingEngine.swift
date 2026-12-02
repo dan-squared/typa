@@ -287,6 +287,10 @@ struct AdaptiveKeyProfile: Identifiable, Equatable, Sendable {
     var isIncluded: Bool
     var isFocused: Bool
     var isForced: Bool
+    var stabilityDays: Double = 1.0
+    var retrievability: Double = 1.0
+    var hesitationScore: Double = 0
+    var isDueForReview: Bool = false
 }
 
 struct AdaptiveForecast: Equatable, Sendable {
@@ -327,6 +331,7 @@ struct AdaptiveAnalysisSnapshot: Equatable, Sendable {
     var keyboard: AdaptiveKeyboardSnapshot
     var forecast: AdaptiveForecast?
     var transitions: [AdaptiveTransitionInsight]
+    var lessonSummary: String = ""
 
     nonisolated static let empty = AdaptiveAnalysisSnapshot(
         averageWPM: 0,
@@ -356,11 +361,15 @@ struct AdaptiveLessonGenerationContext: Equatable, Sendable {
     var keyProfiles: [AdaptiveKeyProfile]
     var lessonState: AdaptiveLessonState
     var transitionNeedByPair: [String: Double]
+    var reviewKeys: Set<String> = []
+    var recentAccuracy: Double = 0.96
 
     nonisolated static let empty = AdaptiveLessonGenerationContext(
         keyProfiles: [],
         lessonState: .empty,
-        transitionNeedByPair: [:]
+        transitionNeedByPair: [:],
+        reviewKeys: [],
+        recentAccuracy: 0.96
     )
 }
 
@@ -523,13 +532,11 @@ struct AdaptiveSessionRecorder: Sendable {
         struct MutableKeyStat {
             var hitCount = 0
             var missCount = 0
-            var sampleCount = 0
-            var totalTimeMS = 0.0
+            var samplesMS: [Double] = []
         }
 
         struct MutableTransitionStat {
-            var count = 0
-            var totalTimeMS = 0.0
+            var samplesMS: [Double] = []
         }
 
         var keyStats: [String: MutableKeyStat] = [:]
@@ -550,17 +557,15 @@ struct AdaptiveSessionRecorder: Sendable {
 
                 if isCleanHit, let previousAccepted, previousAccepted.expected == previousAccepted.typed {
                     let intervalMS = event.timestamp.timeIntervalSince(previousAccepted.timestamp) * 1000
-                    // Cap outlier pauses (> 2000ms) so mid-session breaks don't poison key EMA.
+                    // Cap outlier pauses (> 2000ms) so mid-session breaks don't poison key statistics.
                     if intervalMS.isFinite, intervalMS > 0, intervalMS <= 2_000 {
-                        keyStat.sampleCount += 1
-                        keyStat.totalTimeMS += intervalMS
+                        keyStat.samplesMS.append(intervalMS)
 
                         if let previousTransitionKey,
                            previousTransitionKey != " " {
                             let transitionID = "\(previousTransitionKey)→\(event.expected)"
                             var transition = transitions[transitionID, default: MutableTransitionStat()]
-                            transition.count += 1
-                            transition.totalTimeMS += intervalMS
+                            transition.samplesMS.append(intervalMS)
                             transitions[transitionID] = transition
                         }
                     }
@@ -585,14 +590,15 @@ struct AdaptiveSessionRecorder: Sendable {
                     key: key,
                     hitCount: stat.hitCount,
                     missCount: stat.missCount,
-                    timeToTypeMS: stat.sampleCount > 0 ? (stat.totalTimeMS / Double(stat.sampleCount)) : nil
+                    timeToTypeMS: robustSessionLatencyMS(stat.samplesMS)
                 )
             }
             .sorted { $0.key < $1.key }
 
         let encodedTransitions = transitions
             .compactMap { transitionID, stat -> AdaptiveSessionTransitionStat? in
-                guard stat.count > 0 else { return nil }
+                guard !stat.samplesMS.isEmpty,
+                      let averageMS = robustSessionLatencyMS(stat.samplesMS) else { return nil }
                 let pair = transitionID.split(separator: "→", maxSplits: 1, omittingEmptySubsequences: false)
                 guard pair.count == 2 else { return nil }
                 let fromKey = String(pair[0])
@@ -600,8 +606,8 @@ struct AdaptiveSessionRecorder: Sendable {
                 return AdaptiveSessionTransitionStat(
                     fromKey: fromKey,
                     toKey: toKey,
-                    count: stat.count,
-                    averageTimeMS: stat.totalTimeMS / Double(stat.count)
+                    count: stat.samplesMS.count,
+                    averageTimeMS: averageMS
                 )
             }
             .sorted {
@@ -621,6 +627,24 @@ struct AdaptiveSessionRecorder: Sendable {
             transitions: encodedTransitions,
             telemetry: telemetry
         )
+    }
+
+    private func robustSessionLatencyMS(_ samples: [Double]) -> Double? {
+        guard !samples.isEmpty else { return nil }
+        let sorted = samples.sorted()
+        let count = sorted.count
+        if count < 5 {
+            let mid = count / 2
+            if count.isMultiple(of: 2) {
+                return (sorted[mid - 1] + sorted[mid]) / 2.0
+            }
+            return sorted[mid]
+        }
+        // 20% trimmed mean removes upper/lower tail spikes while preserving distribution shape.
+        let trimCount = max(1, count / 5)
+        let slice = sorted[trimCount..<(count - trimCount)]
+        guard !slice.isEmpty else { return sorted[count / 2] }
+        return slice.reduce(0, +) / Double(slice.count)
     }
 
     private func previousExpectedKey(before cursorIndex: Int) -> String? {
@@ -803,12 +827,15 @@ enum AdaptiveTypingEngine {
                 strongestKeys: Array(strongestKeys),
                 keyboard: profile.keyboard,
                 forecast: profile.forecast,
-                transitions: Array(profile.transitions.prefix(8))
+                transitions: Array(profile.transitions.prefix(8)),
+                lessonSummary: profile.lessonSummary
             ),
             lessonGenerationContext: AdaptiveLessonGenerationContext(
                 keyProfiles: profile.keyProfiles,
                 lessonState: profile.lessonState,
-                transitionNeedByPair: profile.transitionNeedByPair
+                transitionNeedByPair: profile.transitionNeedByPair,
+                reviewKeys: profile.reviewKeys,
+                recentAccuracy: profile.recentAccuracy
             )
         )
     }
@@ -976,17 +1003,20 @@ enum AdaptiveTypingEngine {
             targetWPM: configuration.targetWPM,
             smoothingFactor: configuration.smoothingFactor
         )
+        let referenceDate = max(Date(), results.map(\.date).max() ?? Date())
         let aggregated = aggregate.consume(results: results)
         let lessonSelection = selectLessonKeys(
             orderedLetters: orderedLetters,
             aggregated: aggregated,
-            configuration: configuration
+            configuration: configuration,
+            referenceDate: referenceDate
         )
         let keyProfiles = buildKeyProfiles(
             orderedLetters: orderedLetters,
             aggregated: aggregated,
             selection: lessonSelection,
-            configuration: configuration
+            configuration: configuration,
+            referenceDate: referenceDate
         )
         let activeAlphabet = keyProfiles
             .filter(\.isIncluded)
@@ -1000,8 +1030,25 @@ enum AdaptiveTypingEngine {
         let transitions = aggregateTransitions(results: results)
         let transitionNeedByPair = transitionNeedScores(
             transitions: transitions,
+            results: results,
             activeAlphabet: Set(activeAlphabet),
-            targetTimeMS: AdaptiveAggregate.targetTimeMS(targetWPM: configuration.targetWPM)
+            targetTimeMS: AdaptiveAggregate.targetTimeMS(targetWPM: configuration.targetWPM),
+            keyboardLayout: keyboardLayout
+        )
+        let reviewKeys = Set(
+            keyProfiles
+                .filter { $0.isIncluded && $0.isDueForReview }
+                .map(\.key)
+        )
+        let recentResults = chronologicallySortedIfNeeded(results).suffix(5)
+        let recentAccuracy = recentResults.isEmpty
+            ? 0.96
+            : metricAverage(recentResults.map { min(1.0, max(0.0, $0.accuracy / 100.0)) })
+
+        let lessonSummary = buildLessonSummary(
+            focusedKey: lessonSelection.focusedKey,
+            transitionNeedByPair: transitionNeedByPair,
+            reviewCount: reviewKeys.count
         )
 
         return AdaptiveProfile(
@@ -1011,6 +1058,9 @@ enum AdaptiveTypingEngine {
             forecast: forecastResult,
             transitions: transitions,
             transitionNeedByPair: transitionNeedByPair,
+            reviewKeys: reviewKeys,
+            recentAccuracy: recentAccuracy,
+            lessonSummary: lessonSummary,
             lessonState: AdaptiveLessonState(
                 activeAlphabet: activeAlphabet,
                 focusedKey: lessonSelection.focusedKey,
@@ -1021,10 +1071,36 @@ enum AdaptiveTypingEngine {
         )
     }
 
+    nonisolated private static func buildLessonSummary(
+        focusedKey: String?,
+        transitionNeedByPair: [String: Double],
+        reviewCount: Int
+    ) -> String {
+        var parts: [String] = []
+        if let focusedKey {
+            parts.append("Focusing on \(focusedKey.uppercased())")
+        }
+        let topPairs = transitionNeedByPair
+            .sorted {
+                if abs($0.value - $1.value) < 0.0001 { return $0.key < $1.key }
+                return $0.value > $1.value
+            }
+            .prefix(2)
+            .map { $0.key.uppercased() }
+        if !topPairs.isEmpty {
+            parts.append("Bigrams \(topPairs.joined(separator: ", "))")
+        }
+        if reviewCount > 0 {
+            parts.append("\(reviewCount) \(reviewCount == 1 ? "key" : "keys") due for review")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     nonisolated private static func selectLessonKeys(
         orderedLetters: [Character],
         aggregated: [String: AdaptiveMutableKeyProfile],
-        configuration: AdaptiveTrainingConfiguration
+        configuration: AdaptiveTrainingConfiguration,
+        referenceDate: Date
     ) -> AdaptiveLessonSelection {
         let minSize = min(configuration.minimumAlphabetSize, max(1, orderedLetters.count))
         let maxSize = min(
@@ -1060,18 +1136,37 @@ enum AdaptiveTypingEngine {
                 continue
             }
 
-            let unlockAllowed: Bool
-            if configuration.recoverKeys {
-                unlockAllowed = included.allSatisfy {
-                    ($0.confidence(targetWPM: configuration.targetWPM) ?? 0) >= 1 && $0.meetsAccuracyGate
+            let passingCount = included.filter { item in
+                let conf = configuration.recoverKeys
+                    ? (item.confidence(targetWPM: configuration.targetWPM) ?? 0)
+                    : (item.bestConfidence(targetWPM: configuration.targetWPM) ?? 0)
+                return conf >= 1 && item.meetsAccuracyGate
+            }.count
+
+            let allPass = passingCount == included.count
+            let softFrontierPass: Bool
+            if !allPass && included.count >= minSize {
+                let lagging = included.filter { item in
+                    let conf = configuration.recoverKeys
+                        ? (item.confidence(targetWPM: configuration.targetWPM) ?? 0)
+                        : (item.bestConfidence(targetWPM: configuration.targetWPM) ?? 0)
+                    return !(conf >= 1 && item.meetsAccuracyGate)
                 }
+                let passRatio = Double(passingCount) / Double(included.count)
+                let noCriticalFailure = lagging.allSatisfy { item in
+                    let conf = configuration.recoverKeys
+                        ? (item.confidence(targetWPM: configuration.targetWPM) ?? 0)
+                        : (item.bestConfidence(targetWPM: configuration.targetWPM) ?? 0)
+                    return conf >= 0.65 && item.recentAccuracy >= 0.85
+                }
+                // Plateau escape: if <= 1 key is lagging, it has plateaued over 6+ sessions, and >= 85% pass, unlock next key.
+                let singlePlateauedKey = lagging.count == 1 && lagging[0].isPlateaued
+                softFrontierPass = passRatio >= 0.85 && noCriticalFailure && singlePlateauedKey
             } else {
-                unlockAllowed = included.allSatisfy {
-                    ($0.bestConfidence(targetWPM: configuration.targetWPM) ?? 0) >= 1 && $0.meetsAccuracyGate
-                }
+                softFrontierPass = false
             }
 
-            if unlockAllowed {
+            if allPass || softFrontierPass {
                 profile.state = .included
                 included.append(profile)
                 states[symbol] = .included
@@ -1084,10 +1179,15 @@ enum AdaptiveTypingEngine {
         let inclusionOrder = Dictionary(uniqueKeysWithValues: included.enumerated().map { ($0.element.key, $0.offset) })
 
         let focusCandidates = included
-            .filter { inclusionConfidence(for: $0, configuration: configuration) < 1 }
+            .filter {
+                inclusionConfidence(for: $0, configuration: configuration) < 1
+                    || $0.isDueForReview(at: referenceDate)
+            }
             .sorted {
                 let lhs = inclusionConfidence(for: $0, configuration: configuration)
+                    - ($0.isDueForReview(at: referenceDate) ? 0.15 : 0)
                 let rhs = inclusionConfidence(for: $1, configuration: configuration)
+                    - ($1.isDueForReview(at: referenceDate) ? 0.15 : 0)
                 if abs(lhs - rhs) < 0.0001 {
                     let leftOrder = inclusionOrder[$0.key] ?? Int.max
                     let rightOrder = inclusionOrder[$1.key] ?? Int.max
@@ -1112,7 +1212,8 @@ enum AdaptiveTypingEngine {
         orderedLetters: [Character],
         aggregated: [String: AdaptiveMutableKeyProfile],
         selection: AdaptiveLessonSelection,
-        configuration: AdaptiveTrainingConfiguration
+        configuration: AdaptiveTrainingConfiguration,
+        referenceDate: Date
     ) -> [AdaptiveKeyProfile] {
         orderedLetters.map { character -> AdaptiveKeyProfile in
             let key = String(character)
@@ -1122,15 +1223,24 @@ enum AdaptiveTypingEngine {
             let bestConfidence = mutable.bestConfidence(targetWPM: configuration.targetWPM)
             let samples = mutable.samples.count
             let totalAttempts = mutable.hits + mutable.misses
-            let accuracy = totalAttempts > 0 ? Double(mutable.hits) / Double(totalAttempts) : 0
+            let accuracy = totalAttempts > 0 ? mutable.recentAccuracy : 0
             let speedNeed = max(0, 1 - (confidence ?? 0))
             let accuracyNeed = samples == 0 && mutable.misses == 0
                 ? 0.35
                 : max(0, 0.98 - accuracy) / 0.98
             let noveltyNeed = samples == 0 ? 0.55 : (samples < 3 ? 0.18 : 0)
+            let retrievability = mutable.retrievability(at: referenceDate)
+            let isDue = state != .excluded && samples > 0 && retrievability < 0.88
+            let reviewNeed = isDue ? min(0.45, (0.90 - retrievability) * 1.4) : 0
+            let hesitation = mutable.hesitationPenalty
             let needScore = min(
                 1.8,
-                speedNeed * 0.72 + accuracyNeed * 0.28 + noveltyNeed + (key == selection.focusedKey ? 0.12 : 0)
+                speedNeed * 0.65
+                    + accuracyNeed * 0.28
+                    + hesitation * 0.25
+                    + reviewNeed
+                    + noveltyNeed
+                    + (key == selection.focusedKey ? 0.12 : 0)
             )
 
             return AdaptiveKeyProfile(
@@ -1146,7 +1256,11 @@ enum AdaptiveTypingEngine {
                 needScore: needScore,
                 isIncluded: state != .excluded,
                 isFocused: key == selection.focusedKey,
-                isForced: state == .forced
+                isForced: state == .forced,
+                stabilityDays: mutable.stabilityDays,
+                retrievability: retrievability,
+                hesitationScore: hesitation,
+                isDueForReview: isDue
             )
         }
     }
@@ -1310,8 +1424,10 @@ enum AdaptiveTypingEngine {
 
     nonisolated private static func transitionNeedScores(
         transitions: [AdaptiveTransitionInsight],
+        results: [AdaptiveHistoryResult],
         activeAlphabet: Set<String>,
-        targetTimeMS: Double
+        targetTimeMS: Double,
+        keyboardLayout: AdaptiveKeyboardLayout
     ) -> [String: Double] {
         guard targetTimeMS > 0 else { return [:] }
 
@@ -1322,15 +1438,52 @@ enum AdaptiveTypingEngine {
                 continue
             }
 
-            let relativeSlowdown = max(0, (transition.averageTimeMS / targetTimeMS) - 1)
+            let ergonomicTarget = targetTimeMS * keyboardLayout.ergonomicMultiplier(
+                from: transition.fromKey,
+                to: transition.toKey
+            )
+            let relativeSlowdown = max(0, (transition.averageTimeMS / ergonomicTarget) - 1)
             let sampleWeight = min(1, Double(transition.count) / 6)
-            let score = min(1.5, relativeSlowdown * (0.45 + (sampleWeight * 0.55)))
+            let score = min(1.4, relativeSlowdown * (0.45 + (sampleWeight * 0.55)))
             guard score > 0 else { continue }
 
             let pair = transition.fromKey + transition.toKey
             scores[pair] = max(scores[pair] ?? 0, score)
         }
+
+        // Incorporate recency-weighted missed digraphs and correction hotspots from telemetry.
+        let recentResults = chronologicallySortedIfNeeded(results).suffix(6)
+        let totalRecent = max(1, recentResults.count)
+        for (offset, result) in recentResults.enumerated() {
+            guard let telemetry = result.adaptivePayload?.telemetry else { continue }
+            let recencyWeight = Double(offset + 1) / Double(totalRecent)
+
+            for digraph in telemetry.missedDigraphs {
+                guard let prev = digraph.previousKey,
+                      activeAlphabet.contains(prev),
+                      activeAlphabet.contains(digraph.key) else { continue }
+                let pair = prev + digraph.key
+                let errorNeed = min(0.85, Double(digraph.count) * 0.22) * recencyWeight
+                scores[pair] = min(1.8, (scores[pair] ?? 0) + errorNeed)
+            }
+
+            for hotspot in telemetry.correctionHotspots {
+                guard let prev = hotspot.previousKey,
+                      activeAlphabet.contains(prev),
+                      activeAlphabet.contains(hotspot.key) else { continue }
+                let pair = prev + hotspot.key
+                let correctionNeed = min(0.65, Double(hotspot.count) * 0.16) * recencyWeight
+                scores[pair] = min(1.8, (scores[pair] ?? 0) + correctionNeed)
+            }
+        }
+
         return scores
+    }
+
+    private enum LessonSlotKind {
+        case targeted
+        case review
+        case fluency
     }
 
     nonisolated private static func generateWords<T: RandomNumberGenerator>(
@@ -1343,6 +1496,7 @@ enum AdaptiveTypingEngine {
         let allowed = Set(profile.lessonState.activeAlphabet.compactMap(\.first))
         let focusKey = profile.lessonState.focusedKey?.first
         let forcedKeys = Set(profile.lessonState.forcedKeys.compactMap(\.first))
+        let reviewChars = Set(profile.reviewKeys.compactMap(\.first))
         let keyNeedByCharacter = Dictionary(
             uniqueKeysWithValues: profile.keyProfiles.compactMap { keyProfile -> (Character, Double)? in
                 guard let character = keyProfile.key.first,
@@ -1357,21 +1511,56 @@ enum AdaptiveTypingEngine {
             allowed: allowed,
             focused: focusKey,
             forced: forcedKeys,
+            reviewChars: reviewChars,
+            recentAccuracy: profile.recentAccuracy,
             keyNeedByCharacter: keyNeedByCharacter,
             transitionNeedByPair: profile.transitionNeedByPair,
             configuration: configuration,
             generator: &generator
         )
 
+        // Partition candidate pool for structured 50 / 30 / 20 lesson composition.
+        let targetedPool: [AdaptiveWeightedWordCandidate] = {
+            let filtered = wordPool.filter { $0.targetsBottleneck }
+            return filtered.isEmpty ? wordPool : filtered
+        }()
+        let reviewPool: [AdaptiveWeightedWordCandidate] = {
+            guard !reviewChars.isEmpty else { return [] }
+            return wordPool.filter { $0.coversReview }
+        }()
+        let fluencyPool: [AdaptiveWeightedWordCandidate] = {
+            let sortedByFluency = wordPool.sorted { $0.fluencyScore > $1.fluencyScore }
+            return Array(sortedByFluency.prefix(max(12, wordPool.count / 3)))
+        }()
+
+        // 10-slot repeating pattern: 50% targeted, 30% review (or targeted), 20% fluency.
+        let slotSchedule: [LessonSlotKind] = [
+            .targeted, .targeted, .review, .targeted, .fluency,
+            .targeted, .review, .targeted, .review, .fluency
+        ]
+
         var words: [String] = []
         var recentBaseWords: [String] = []
         var baseWordUsageCount: [String: Int] = [:]
         var wordsLength = 0
+        var slotIndex = 0
 
         while true {
+            let slot = slotSchedule[slotIndex % slotSchedule.count]
+            slotIndex += 1
+            let activeSubPool: [AdaptiveWeightedWordCandidate]
+            switch slot {
+            case .targeted:
+                activeSubPool = targetedPool
+            case .review:
+                activeSubPool = reviewPool.isEmpty ? targetedPool : reviewPool
+            case .fluency:
+                activeSubPool = fluencyPool.isEmpty ? wordPool : fluencyPool
+            }
+
             let baseWord = nextDiversifiedLessonWord(
                 corpus: corpus,
-                wordPool: wordPool,
+                wordPool: activeSubPool,
                 allowed: allowed,
                 focused: focusKey,
                 forced: forcedKeys,
@@ -1429,25 +1618,27 @@ enum AdaptiveTypingEngine {
         allowed: Set<Character>,
         focused: Character?,
         forced: Set<Character>,
+        reviewChars: Set<Character>,
+        recentAccuracy: Double,
         keyNeedByCharacter: [Character: Double],
         transitionNeedByPair: [String: Double],
         configuration: AdaptiveTrainingConfiguration,
         generator: inout T
     ) -> [AdaptiveWeightedWordCandidate] {
         var seenWords: Set<String> = []
-        var words: [String] = []
+        var entries: [(word: String, rank: Int)] = []
 
         if configuration.naturalWords {
-            for word in corpus.filteredWords(allowed: allowed, focused: nil).prefix(1_000) {
-                guard seenWords.insert(word).inserted else { continue }
-                words.append(word)
+            for entry in corpus.filteredWordEntries(allowed: allowed, focused: nil).prefix(1_200) {
+                guard seenWords.insert(entry.word).inserted else { continue }
+                entries.append((entry.word, entry.frequencyRank))
             }
         }
 
         let minimumCandidateCount: Int
-        if configuration.naturalWords, words.count >= 6 {
-            minimumCandidateCount = words.count
-        } else if configuration.naturalWords, !words.isEmpty {
+        if configuration.naturalWords, entries.count >= 6 {
+            minimumCandidateCount = entries.count
+        } else if configuration.naturalWords, !entries.isEmpty {
             minimumCandidateCount = 6
         } else {
             minimumCandidateCount = 24
@@ -1455,7 +1646,7 @@ enum AdaptiveTypingEngine {
 
         let maxAttempts = minimumCandidateCount * 12
         var attempts = 0
-        while words.count < minimumCandidateCount, attempts < maxAttempts {
+        while entries.count < minimumCandidateCount, attempts < maxAttempts {
             attempts += 1
             let pseudoWord = corpus.generatePseudoWord(
                 allowed: allowed,
@@ -1465,31 +1656,57 @@ enum AdaptiveTypingEngine {
             )
             guard !pseudoWord.isEmpty else { break }
             guard seenWords.insert(pseudoWord).inserted else { continue }
-            words.append(pseudoWord)
+            entries.append((pseudoWord, 500 + attempts))
         }
 
-        if words.isEmpty {
-            words.append(
-                fallbackLessonWord(
-                    allowed: allowed,
-                    focused: focused,
-                    forced: forced,
-                    configuration: configuration
-                )
+        if entries.isEmpty {
+            let fallback = fallbackLessonWord(
+                allowed: allowed,
+                focused: focused,
+                forced: forced,
+                configuration: configuration
             )
+            entries.append((fallback, 0))
         }
 
-        return words.map { word in
-            AdaptiveWeightedWordCandidate(
-                word: word,
+        let topPairs = Set(
+            transitionNeedByPair
+                .filter { $0.value >= 0.25 }
+                .keys
+        )
+
+        return entries.map { entry in
+            let lower = entry.word.lowercased()
+            let chars = Array(lower)
+            let hasFocus = focused.map { chars.contains($0) } ?? false
+            let hasForced = chars.contains { forced.contains($0) }
+            let hasReview = !reviewChars.isEmpty && chars.contains { reviewChars.contains($0) }
+            var hasHotBigram = false
+            if chars.count > 1 && !topPairs.isEmpty {
+                for idx in 1..<chars.count {
+                    if topPairs.contains(String(chars[idx - 1]) + String(chars[idx])) {
+                        hasHotBigram = true
+                        break
+                    }
+                }
+            }
+            let fluencyScore = 1.0 / (1.0 + log2(Double(entry.rank + 2)) * 0.14)
+            return AdaptiveWeightedWordCandidate(
+                word: entry.word,
                 baseWeight: lessonWordWeight(
-                    word: word,
+                    word: entry.word,
+                    frequencyRank: entry.rank,
                     focused: focused,
                     forced: forced,
+                    reviewChars: reviewChars,
+                    recentAccuracy: recentAccuracy,
                     keyNeedByCharacter: keyNeedByCharacter,
                     transitionNeedByPair: transitionNeedByPair,
                     configuration: configuration
-                )
+                ),
+                targetsBottleneck: hasFocus || hasForced || hasHotBigram,
+                coversReview: hasReview,
+                fluencyScore: fluencyScore
             )
         }
     }
@@ -1507,13 +1724,21 @@ enum AdaptiveTypingEngine {
         generator: inout T
     ) -> String? {
         let recentWordSet = Set(recentWords)
+        let recentPrefixes = Set(recentWords.suffix(4).map { String($0.prefix(3)) })
         let previousWord = recentWords.last ?? ""
         let minimumUsage = wordPool.map { usageCount[$0.word, default: 0] }.min() ?? 0
         let diversifiedPool = wordPool.filter {
+            usageCount[$0.word, default: 0] == minimumUsage
+                && !recentWordSet.contains($0.word)
+                && !recentPrefixes.contains(String($0.word.prefix(3)))
+        }
+        let noRepeatPool = wordPool.filter {
             usageCount[$0.word, default: 0] == minimumUsage && !recentWordSet.contains($0.word)
         }
         let leastUsedPool = wordPool.filter { usageCount[$0.word, default: 0] == minimumUsage }
-        let preferredPool = diversifiedPool.isEmpty ? (leastUsedPool.isEmpty ? wordPool : leastUsedPool) : diversifiedPool
+        let preferredPool = !diversifiedPool.isEmpty
+            ? diversifiedPool
+            : (!noRepeatPool.isEmpty ? noRepeatPool : (leastUsedPool.isEmpty ? wordPool : leastUsedPool))
 
         for _ in 0..<3 {
             let candidate = nextLessonWord(
@@ -1610,8 +1835,11 @@ enum AdaptiveTypingEngine {
 
     nonisolated private static func lessonWordWeight(
         word: String,
+        frequencyRank: Int,
         focused: Character?,
         forced: Set<Character>,
+        reviewChars: Set<Character>,
+        recentAccuracy: Double,
         keyNeedByCharacter: [Character: Double],
         transitionNeedByPair: [String: Double],
         configuration: AdaptiveTrainingConfiguration
@@ -1619,39 +1847,53 @@ enum AdaptiveTypingEngine {
         let letters = Array(word.lowercased())
         guard !letters.isEmpty else { return 0.05 }
 
-        let targetLength = Double(configuration.minimumWordLength + configuration.maximumWordLength) / 2
+        // ZPD pacing: when recent accuracy dips (< 92%), favor shorter words; when > 97%, allow longer words.
+        let baseTargetLength = Double(configuration.minimumWordLength + configuration.maximumWordLength) / 2.0
+        let zpdShift: Double
+        if recentAccuracy < 0.92 {
+            zpdShift = -1.5
+        } else if recentAccuracy > 0.97 {
+            zpdShift = 0.75
+        } else {
+            zpdShift = 0
+        }
+        let targetLength = max(Double(configuration.minimumWordLength), baseTargetLength + zpdShift)
         let lengthFitness = max(0.55, 1 - (abs(Double(letters.count) - targetLength) * 0.12))
 
+        let lengthDouble = Double(letters.count)
         let focusHits = focused.map { key in
             letters.filter { $0 == key }.count
         } ?? 0
         let forcedHits = letters.filter { forced.contains($0) }.count
-        let keyNeed = letters.reduce(0.0) { partialResult, character in
-            partialResult + (keyNeedByCharacter[character] ?? 0)
-        }
+        let reviewHits = reviewChars.isEmpty ? 0 : letters.filter { reviewChars.contains($0) }.count
 
-        var transitionNeed = 0.0
+        // Length-normalized information gain per keystroke avoids biasing toward long filler words.
+        let keyGainPerChar = letters.reduce(0.0) { partialResult, character in
+            partialResult + (keyNeedByCharacter[character] ?? 0)
+        } / lengthDouble
+
+        var transitionGain = 0.0
         if letters.count > 1 {
             for index in 1..<letters.count {
                 let pair = String(letters[index - 1]) + String(letters[index])
-                transitionNeed += transitionNeedByPair[pair] ?? 0
+                transitionGain += transitionNeedByPair[pair] ?? 0
             }
         }
+        let bigramGainPerChar = transitionGain / Double(max(1, letters.count - 1))
 
-        var weight = 0.45
-        weight += keyNeed * 0.42
-        weight += transitionNeed * 0.85
-        weight += Double(forcedHits) * 0.8
+        let frequencyPrior = 1.0 / (1.0 + log2(Double(frequencyRank + 2)) * 0.12)
 
-        if focused != nil {
-            if focusHits > 0 {
-                weight += 1.75 + (Double(focusHits) * 0.55)
-            } else {
-                weight *= 0.28
-            }
+        var weight = 0.35
+        weight += keyGainPerChar * 1.45
+        weight += bigramGainPerChar * 1.95
+        weight += Double(forcedHits) * 0.55
+        weight += Double(reviewHits) * 0.45
+
+        if focused != nil, focusHits > 0 {
+            weight += 0.95 + (Double(focusHits) * 0.35)
         }
 
-        return max(0.05, weight * lengthFitness)
+        return max(0.05, weight * lengthFitness * frequencyPrior)
     }
 
     nonisolated private static func crossWordTransitionWeight(
@@ -1784,6 +2026,9 @@ private struct AdaptiveProfile {
     var forecast: AdaptiveForecast?
     var transitions: [AdaptiveTransitionInsight]
     var transitionNeedByPair: [String: Double]
+    var reviewKeys: Set<String>
+    var recentAccuracy: Double
+    var lessonSummary: String
     var lessonState: AdaptiveLessonState
 }
 
@@ -1797,6 +2042,9 @@ private struct AdaptiveLessonSelection {
 private struct AdaptiveWeightedWordCandidate {
     var word: String
     var baseWeight: Double
+    var targetsBottleneck: Bool
+    var coversReview: Bool
+    var fluencyScore: Double
 }
 
 private struct AdaptiveKeyForecast {
@@ -1943,6 +2191,20 @@ nonisolated private func coefficientOfDetermination(
 private struct AdaptiveWordEntry {
     var word: String
     var letters: Set<Character>
+    var letterMask: UInt32
+    var frequencyRank: Int
+
+    nonisolated static func mask(for characters: some Sequence<Character>) -> UInt32 {
+        var mask: UInt32 = 0
+        for character in characters {
+            guard let ascii = character.asciiValue, ascii >= 97, ascii <= 122 else {
+                mask |= (1 << 26)
+                continue
+            }
+            mask |= (1 << UInt32(ascii - 97))
+        }
+        return mask
+    }
 }
 
 private struct AdaptivePrefixEntry {
@@ -2173,14 +2435,16 @@ private struct AdaptiveCorpus {
         var prefixes = Set<String>()
         var prefixMap: [Character: [AdaptivePrefixEntry]] = [:]
 
-        for sourceWord in sourceWords {
+        for (sourceIndex, sourceWord) in sourceWords.enumerated() {
             let word = sourceWord.lowercased().filter(\.isLetter)
             guard word.count >= 3 else { continue }
             let characters = Set(word)
             words.append(
                 AdaptiveWordEntry(
                     word: word,
-                    letters: characters
+                    letters: characters,
+                    letterMask: AdaptiveWordEntry.mask(for: word),
+                    frequencyRank: sourceIndex
                 )
             )
 
@@ -2259,12 +2523,21 @@ private struct AdaptiveCorpus {
     }
 
     nonisolated func filteredWords(allowed: Set<Character>, focused: Character?) -> [String] {
-        wordEntries.compactMap { entry in
-            guard entry.letters.isSubset(of: allowed) else { return nil }
-            if let focused {
-                return entry.word.contains(focused) ? entry.word : nil
+        filteredWordEntries(allowed: allowed, focused: focused).map(\.word)
+    }
+
+    nonisolated func filteredWordEntries(allowed: Set<Character>, focused: Character?) -> [AdaptiveWordEntry] {
+        let allowedMask = AdaptiveWordEntry.mask(for: allowed)
+        let hasNonASCII = (allowedMask & (1 << 26)) != 0
+        return wordEntries.filter { entry in
+            guard (entry.letterMask & ~allowedMask) == 0 else { return false }
+            if hasNonASCII || (entry.letterMask & (1 << 26)) != 0 {
+                guard entry.letters.isSubset(of: allowed) else { return false }
             }
-            return entry.word
+            if let focused {
+                return entry.word.contains(focused)
+            }
+            return true
         }
     }
 
@@ -2425,8 +2698,14 @@ private struct AdaptiveMutableKeyProfile: Sendable {
     var key: String
     var hits = 0
     var misses = 0
+    var decayedHits: Double = 0
+    var decayedMisses: Double = 0
     var latestTimeMS: Double?
     var bestTimeMS: Double?
+    var meanLogMS: Double?
+    var varLogMS: Double = 0
+    var stabilityDays: Double = 1.0
+    var lastPracticedAt: Date?
     var samples: [AdaptiveLessonSample] = []
     var state: AdaptiveInclusionState = .excluded
 
@@ -2435,12 +2714,35 @@ private struct AdaptiveMutableKeyProfile: Sendable {
         hits newHits: Int,
         misses newMisses: Int,
         date: Date,
-        smoothingFactor: Double
+        smoothingFactor: Double,
+        targetWPM: Double = AdaptiveTypingEngine.defaults.targetWPM
     ) {
         hits += newHits
         misses += newMisses
 
+        // Recency-weighted Beta-Binomial update (0.90 decay per session for this key).
+        decayedHits = (decayedHits * 0.90) + Double(newHits)
+        decayedMisses = (decayedMisses * 0.90) + Double(newMisses)
+
+        let sessionAttempts = newHits + newMisses
+        let sessionAcc = sessionAttempts > 0 ? Double(newHits) / Double(sessionAttempts) : 1.0
+
+        let previousDate = lastPracticedAt
+        lastPracticedAt = max(previousDate ?? date, date)
+
         guard let timeMS, timeMS.isFinite, timeMS > 0 else { return }
+
+        // Log-normal latency & variance update.
+        let logVal = log(timeMS)
+        if let prevMean = meanLogMS {
+            let delta = logVal - prevMean
+            let nextMean = prevMean + (delta * smoothingFactor)
+            meanLogMS = nextMean
+            varLogMS = max(0, (1.0 - smoothingFactor) * varLogMS + smoothingFactor * delta * (logVal - nextMean))
+        } else {
+            meanLogMS = logVal
+            varLogMS = 0
+        }
 
         let filtered = latestTimeMS.map { previous in
             previous + ((timeMS - previous) * smoothingFactor)
@@ -2449,12 +2751,58 @@ private struct AdaptiveMutableKeyProfile: Sendable {
         latestTimeMS = filtered
         bestTimeMS = min(bestTimeMS ?? filtered, filtered)
         samples.append(AdaptiveLessonSample(date: date, filteredTimeMS: filtered))
+
+        // FSRS-inspired stability update.
+        let targetMS = AdaptiveAggregate.targetTimeMS(targetWPM: targetWPM)
+        let onPace = filtered <= targetMS * 1.05
+        let cleanSession = sessionAcc >= 0.92
+        let elapsedDays = previousDate.map { max(0, date.timeIntervalSince($0) / 86_400.0) } ?? 0
+        if onPace && cleanSession {
+            let spacingBoost = 1.0 + min(3.0, elapsedDays / max(0.5, stabilityDays))
+            stabilityDays = min(180.0, max(0.5, stabilityDays * (1.25 + 0.35 * spacingBoost)))
+        } else if !cleanSession || filtered > targetMS * 1.35 {
+            stabilityDays = max(0.5, stabilityDays * 0.65)
+        }
+    }
+
+    nonisolated var recentAccuracy: Double {
+        let total = decayedHits + decayedMisses
+        guard total > 0 else { return 0 }
+        // Light Beta(2.0, 0.2) smoothing prevents single-miss collapse on tiny samples.
+        return (decayedHits + 2.0) / (total + 2.2)
     }
 
     nonisolated var meetsAccuracyGate: Bool {
         let total = hits + misses
         guard total >= 4 else { return total > 0 && misses == 0 }
-        return (Double(hits) / Double(total)) >= 0.90
+        return recentAccuracy >= 0.90
+    }
+
+    nonisolated var hesitationPenalty: Double {
+        guard samples.count >= 3 else { return 0 }
+        let stdLog = sqrt(varLogMS)
+        return min(0.35, max(0, (stdLog - 0.18) * 1.4))
+    }
+
+    nonisolated var isPlateaued: Bool {
+        guard samples.count >= 6 else { return false }
+        let recent = samples.suffix(4)
+        guard let first = recent.first?.filteredTimeMS,
+              let last = recent.last?.filteredTimeMS,
+              first > 0 else { return false }
+        let improvement = (first - last) / first
+        return improvement < 0.04
+    }
+
+    nonisolated func retrievability(at referenceDate: Date) -> Double {
+        guard let lastPracticedAt else { return 1.0 }
+        let elapsedDays = max(0, referenceDate.timeIntervalSince(lastPracticedAt) / 86_400.0)
+        return 1.0 / (1.0 + (elapsedDays / (9.0 * max(0.5, stabilityDays))))
+    }
+
+    nonisolated func isDueForReview(at referenceDate: Date) -> Bool {
+        guard !samples.isEmpty else { return false }
+        return retrievability(at: referenceDate) < 0.88
     }
 
     nonisolated func confidence(targetWPM: Double) -> Double? {
@@ -2492,7 +2840,8 @@ private struct AdaptiveAggregate {
                 hits: stat.hitCount,
                 misses: stat.missCount,
                 date: result.date,
-                smoothingFactor: smoothingFactor
+                smoothingFactor: smoothingFactor,
+                targetWPM: targetWPM
             )
             map[stat.key] = mutable
         }
@@ -2665,6 +3014,30 @@ private struct AdaptiveKeyboardLayout {
                 .flatMap(\.self)
                 .compactMap(\.first)
         )
+    }
+
+    nonisolated func ergonomicMultiplier(from fromKey: String, to toKey: String) -> Double {
+        guard let from = keys[fromKey], let to = keys[toKey] else { return 1.0 }
+        if from.hand != to.hand {
+            return 1.00
+        }
+        if fromKey == toKey {
+            return 1.15
+        }
+        if from.finger == to.finger {
+            let rowJump = (from.row == .top && to.row == .bottom) || (from.row == .bottom && to.row == .top)
+            return rowJump ? 1.52 : 1.42
+        }
+        // Inward roll: outer finger (pinky=0, ring=1, middle=2, index=3) -> inner finger.
+        func fingerRank(_ finger: AdaptiveKeyboardFinger) -> Int {
+            switch finger {
+            case .pinky: return 0
+            case .ring: return 1
+            case .middle: return 2
+            case .leftIndex, .rightIndex: return 3
+            }
+        }
+        return fingerRank(from.finger) < fingerRank(to.finger) ? 1.06 : 1.16
     }
 
     nonisolated func randomPunctuationDecoration<T: RandomNumberGenerator>(
