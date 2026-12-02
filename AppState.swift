@@ -51,8 +51,14 @@ import SwiftData
             persistSettingsImmediately()
         }
 
-        WordCorpusCatalog.shared.prime()
-        self.resourceLoadNotice = WordCorpusCatalog.shared.infrastructureNotice
+        Task.detached(priority: .userInitiated) {
+            WordCorpusCatalog.shared.prime()
+            let notice = WordCorpusCatalog.shared.infrastructureNotice
+            guard let notice else { return }
+            await MainActor.run { [weak self] in
+                self?.resourceLoadNotice = notice
+            }
+        }
     }
     
     func saveSettings() {

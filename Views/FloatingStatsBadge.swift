@@ -34,7 +34,7 @@ struct FloatingStatsBadge: View {
         }
         .padding(.horizontal, Spacing.md + Spacing.xxxs)
         .padding(.vertical, Spacing.sm)
-        .frame(width: Self.baseWidth, height: Self.baseHeight)
+        .frame(minWidth: Self.baseWidth, minHeight: Self.baseHeight, maxHeight: Self.baseHeight)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
@@ -104,14 +104,17 @@ struct StatItem: View {
                 .baselineOffset(0.5)
 
             FlipNumberText(value: value, foregroundColor: valueColor)
+                .fixedSize(horizontal: true, vertical: false)
             if let suffix {
                 Text(suffix)
                     .font(Typo.body)
                     .foregroundColor(valueColor)
                     .baselineOffset(0.6)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             TypingCascadeLabel(label: label, cascadeTick: cascadeTick, cascadeIndex: cascadeIndex)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 }

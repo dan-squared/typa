@@ -52,7 +52,7 @@ struct SettingsView: View {
                 }
 
                 Text(hasPendingChanges ? "Unsaved changes" : "Up to date")
-                    .font(Typo.caption)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Revert") {
@@ -143,7 +143,7 @@ struct GeneralSettingsTab: View {
                         ? "Learning focuses on the keys that still need work."
                         : "Test mode lets you choose the source and run length."
                 )
-                .font(Typo.caption)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -165,7 +165,7 @@ struct GeneralSettingsTab: View {
                     }
 
                     Text(testSourceDescription)
-                        .font(Typo.caption)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -195,7 +195,7 @@ struct GeneralSettingsTab: View {
                     } else if settings.testLengthMode == .words,
                               let reason = settings.wordCountAvailability.reason {
                         Text(reason)
-                            .font(Typo.caption)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -214,7 +214,7 @@ struct GeneralSettingsTab: View {
                 GoalDotSelector(selection: $settings.dailyGoalMinutes)
 
                 Text("Tracks minutes practiced today.")
-                    .font(Typo.caption)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -240,7 +240,7 @@ struct GeneralSettingsTab: View {
 
                 Toggle("Auto Restart", isOn: $settings.autoRestart)
                 Text("Low-accuracy runs are not saved. Auto Restart is useful for drills.")
-                    .font(Typo.caption)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -303,7 +303,7 @@ struct TrainingSettingsTab: View {
 
                 Section("Progress") {
                     Text("Learning layout: QWERTY")
-                        .font(Typo.caption)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -313,7 +313,7 @@ struct TrainingSettingsTab: View {
                     }
 
                     Text(unlockStrategyDescription)
-                        .font(Typo.caption)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -341,10 +341,10 @@ struct TrainingSettingsTab: View {
                             Spacer()
                             Text("200")
                         }
-                        .font(Typo.caption)
+                        .font(.caption)
                         .foregroundStyle(ds.tertiaryText)
                         Text(targetSpeedDescription)
-                            .font(Typo.caption)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -392,7 +392,7 @@ struct TrainingSettingsTab: View {
 
             Section("Text Extras") {
                 Text(textExtrasDescription)
-                    .font(Typo.caption)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -509,7 +509,6 @@ struct AppearanceSettingsTab: View {
 
 struct AudioDataSettingsTab: View {
     @Environment(AppState.self) private var appState
-    @EnvironmentObject private var updaterViewModel: UpdaterViewModel
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openWindow) private var openWindow
     @Binding var settings: AppSettings
@@ -571,7 +570,7 @@ struct AudioDataSettingsTab: View {
 
             Section("Saved Progress") {
                 Text("Deletes saved sessions and adaptive progress. Settings stay the same.")
-                    .font(Typo.caption)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -585,28 +584,10 @@ struct AudioDataSettingsTab: View {
                         .controlSize(.small)
                 } else if let historyResetStatusMessage {
                     Text(historyResetStatusMessage)
-                        .font(Typo.caption)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-
-            Section("Updates") {
-                HStack {
-                    Text("Version")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(updaterViewModel.appVersionLabel)
-                        .font(Typo.body)
-                        .monospacedDigit()
-                }
-
-                Toggle("Automatically check for updates", isOn: $updaterViewModel.automaticallyChecksForUpdates)
-
-                Button("Check for Updates…") {
-                    updaterViewModel.checkForUpdates()
-                }
-                .disabled(!updaterViewModel.canCheckForUpdates)
             }
         }
         .formStyle(.grouped)
@@ -746,7 +727,7 @@ struct SnippetLibrarySettingsTab: View {
                 Toggle("Letters Only", isOn: $settings.customTextLettersOnly)
                 Toggle("Lowercase Text", isOn: $settings.customTextLowercase)
                 Text("Sequential by default. Randomized when enabled.")
-                    .font(Typo.caption)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -929,7 +910,7 @@ private struct GoalDotSelector: View {
                             .fill(goal == selection ? Color.accentColor : Color.secondary.opacity(0.22))
                             .frame(width: goal == selection ? 9 : 7, height: goal == selection ? 9 : 7)
                         Text(goal == 0 ? "Off" : "\(goal)")
-                            .font(Typo.caption)
+                            .font(.caption)
                             .foregroundStyle(goal == selection ? .primary : .secondary)
                     }
                     .frame(maxWidth: .infinity)

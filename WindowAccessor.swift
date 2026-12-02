@@ -40,17 +40,26 @@ struct WindowAccessor: NSViewRepresentable {
         coordinator: Coordinator,
         animated: Bool
     ) {
+        let isInitialConfiguration = coordinator.configuredWindow !== window
         let phaseChanged = coordinator.lastAppliedPhase != phase
         let minimumWindowSizeChanged = coordinator.lastAppliedMinimumWindowSize != minimumWindowSize
+
+        guard isInitialConfiguration || phaseChanged || minimumWindowSizeChanged else {
+            return
+        }
 
         window.minSize = minimumWindowSize
         window.contentMinSize = minimumWindowSize
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
 
+        let desiredStyleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        if window.styleMask != desiredStyleMask {
+            window.styleMask = desiredStyleMask
+        }
+
         switch phase {
         case .immersive:
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.isMovableByWindowBackground = true
             window.backgroundColor = .clear
             window.isOpaque = false
@@ -62,7 +71,6 @@ struct WindowAccessor: NSViewRepresentable {
             }
 
         case .standard:
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.isMovableByWindowBackground = true
             window.backgroundColor = .clear
             window.isOpaque = false
@@ -82,28 +90,22 @@ struct WindowAccessor: NSViewRepresentable {
         }
 
         clearWindowBackgroundHierarchy(for: window)
-        DispatchQueue.main.async {
-            window.titlebarAppearsTransparent = true
-            clearWindowBackgroundHierarchy(for: window)
-            setSuperviewBackgroundColor(.clear, for: window)
+        if isInitialConfiguration {
+            DispatchQueue.main.async {
+                window.titlebarAppearsTransparent = true
+                clearWindowBackgroundHierarchy(for: window)
+                setSuperviewBackgroundColor(.clear, for: window)
+            }
         }
 
         if phaseChanged || minimumWindowSizeChanged {
-            updateWindowSize(for: window, animated: animated && !phaseChanged)
+            updateWindowSize(for: window, animated: animated && phaseChanged)
         }
 
-        if animated && phaseChanged {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.65
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                window.animator().alphaValue = 1
-                window.invalidateShadow()
-            }
-        } else {
-            window.alphaValue = 1
-            window.invalidateShadow()
-        }
+        window.alphaValue = 1
+        window.invalidateShadow()
 
+        coordinator.configuredWindow = window
         coordinator.lastAppliedPhase = phase
         coordinator.lastAppliedMinimumWindowSize = minimumWindowSize
     }
@@ -157,7 +159,7 @@ struct WindowAccessor: NSViewRepresentable {
             button.isHidden = false
             if animated {
                 NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.4
+                    context.duration = 0.24
                     button.animator().alphaValue = hidden ? 0 : 1
                 } completionHandler: {
                     button.isHidden = hidden
@@ -217,8 +219,27 @@ struct WindowAccessor: NSViewRepresentable {
     private func updateWindowSize(for window: NSWindow, animated: Bool) {
         let targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: minimumWindowSize))
         var nextFrame = window.frame
-        
-        if !animated, let screen = window.screen ?? NSScreen.main {
+
+        if animated {
+            let currentCenter = NSPoint(x: nextFrame.midX, y: nextFrame.midY)
+            nextFrame.size = targetFrame.size
+            nextFrame.origin.x = currentCenter.x - (targetFrame.width / 2)
+            nextFrame.origin.y = currentCenter.y - (targetFrame.height / 2)
+
+            if let screenRect = (window.screen ?? NSScreen.main)?.visibleFrame {
+                nextFrame.origin.x = min(max(nextFrame.origin.x, screenRect.minX), max(screenRect.minX, screenRect.maxX - targetFrame.width))
+                nextFrame.origin.y = min(max(nextFrame.origin.y, screenRect.minY), max(screenRect.minY, screenRect.maxY - targetFrame.height))
+            }
+
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.28
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().setFrame(nextFrame, display: true)
+            }
+            return
+        }
+
+        if let screen = window.screen ?? NSScreen.main {
             let screenRect = screen.visibleFrame
             nextFrame.size = targetFrame.size
             nextFrame.origin.x = screenRect.minX + (screenRect.width - targetFrame.width) / 2
@@ -227,8 +248,8 @@ struct WindowAccessor: NSViewRepresentable {
             nextFrame.origin.y += nextFrame.height - targetFrame.height
             nextFrame.size = targetFrame.size
         }
-        
-        window.setFrame(nextFrame, display: true, animate: animated)
+
+        window.setFrame(nextFrame, display: true, animate: false)
     }
 
     private func collectAncestorChain(from view: NSView, into views: inout [NSView]) {
@@ -247,6 +268,7 @@ struct WindowAccessor: NSViewRepresentable {
     }
 
     final class Coordinator {
+        weak var configuredWindow: NSWindow?
         var lastAppliedPhase: WindowChromePhase?
         var lastAppliedMinimumWindowSize: NSSize?
     }

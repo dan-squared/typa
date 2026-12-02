@@ -102,7 +102,6 @@ struct TypaApp: App {
         Settings {
             AppSceneRoot(appState: appState) {
                 SettingsView(appState: appState)
-                    .environmentObject(updaterViewModel)
                     .withDesignSystem()
             }
             .preferredColorScheme(appState.theme.colorScheme())
@@ -368,11 +367,6 @@ private struct PrimaryWindowRootView: View {
 
     var body: some View {
         ZStack {
-            ContentView(appState: appState)
-                .withDesignSystem()
-                .opacity(showsOnboarding ? 0 : 1)
-                .allowsHitTesting(!showsOnboarding)
-
             if showsOnboarding {
                 OnboardingIntroView(
                     onWindowReveal: {},
@@ -383,9 +377,13 @@ private struct PrimaryWindowRootView: View {
                     }
                 )
                 .transition(.opacity)
+            } else {
+                ContentView(appState: appState)
+                    .withDesignSystem()
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.6), value: showsOnboarding)
+        .animation(.easeOut(duration: 0.25), value: showsOnboarding)
         .frame(minWidth: minimumWindowSize.width, minHeight: minimumWindowSize.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
@@ -421,6 +419,7 @@ private struct ProfileWindowRootView: View {
 
     var body: some View {
         AdaptiveAnalysisView(appState: appState)
+            .frame(minWidth: 780, minHeight: 560)
             .onAppear {
                 _ = appState.consumeProfileWindowOpenIntent()
             }

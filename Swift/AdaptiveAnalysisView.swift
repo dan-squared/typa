@@ -82,37 +82,36 @@ struct AdaptiveAnalysisView: View {
             }
         }
         .background(ds.background)
+        .navigationTitle("Profile")
+        .navigationSubtitle(headerSubtitle)
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Profile")
-                        .font(.headline)
-                    Text(headerSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-
             ToolbarItem(placement: .principal) {
                 Picker("Section", selection: $activeTab) {
                     ForEach(ProfileTab.allCases) { tab in
                         Text(tab.title).tag(tab)
                     }
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 220)
+                .fixedSize()
             }
 
-            ToolbarItemGroup(placement: .primaryAction) {
+            ToolbarItem(placement: .primaryAction) {
                 Picker("Range", selection: $selectedRange) {
                     ForEach(ProfileRange.allCases) { range in
                         Text(range.title).tag(range)
                     }
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 170)
+                .fixedSize()
+            }
 
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
+
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Import Data…") {
                         showImportPicker = true
@@ -124,8 +123,9 @@ struct AdaptiveAnalysisView: View {
                     }
                     .disabled(allSessions.isEmpty)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
+                .menuIndicator(.hidden)
                 .help("Import or Export History")
             }
         }
@@ -311,8 +311,9 @@ struct AdaptiveAnalysisView: View {
                         Text(metric.title).tag(metric)
                     }
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 170)
+                .fixedSize()
             }
 
             if points.isEmpty {
@@ -521,6 +522,8 @@ struct AdaptiveAnalysisView: View {
                     HStack(spacing: 12) {
                         Text(session.modeDescriptor.sessionMode == .learning ? "Learning" : "Test")
                             .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(ds.surfaceElevated))
@@ -617,6 +620,8 @@ struct AdaptiveAnalysisView: View {
                                 .font(.system(size: 22, weight: .semibold, design: .monospaced))
                             Text(detail.stateLabel)
                                 .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Capsule().fill(ds.surfaceElevated))
@@ -631,7 +636,7 @@ struct AdaptiveAnalysisView: View {
                     Spacer()
 
                     let engineProfile = visibleProfile.analysis.allKeys.first(where: { $0.key == detail.key })
-                    HStack(spacing: 24) {
+                    HStack(spacing: 18) {
                         inspectorStat("Speed", speedText(fromMS: detail.latestTimeMS))
                         inspectorStat("Best", speedText(fromMS: detail.bestTimeMS))
                         inspectorStat(
@@ -664,6 +669,8 @@ struct AdaptiveAnalysisView: View {
                         ForEach(Array(transitions), id: \.id) { item in
                             Text("\(item.pair.uppercased()) · \(Int(item.averageTimeMS.rounded()))ms")
                                 .font(.system(.caption, design: .monospaced))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(RoundedRectangle(cornerRadius: 6).fill(ds.surfaceElevated))

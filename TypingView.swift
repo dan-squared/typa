@@ -627,18 +627,12 @@ struct TypingView: View {
         }
         entranceAnimationTask?.cancel()
         // Staggered entrance: text -> caret -> stats
+        withAnimation(Motion.entrance) {
+            typingContentVisible = true
+            textVisible = true
+        }
         entranceAnimationTask = Task {
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard restartSequence == sequence else { return }
-                withAnimation(Motion.entrance) {
-                    typingContentVisible = true
-                    textVisible = true
-                }
-            }
-
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            try? await Task.sleep(nanoseconds: 60_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard restartSequence == sequence else { return }
@@ -647,7 +641,7 @@ struct TypingView: View {
                 }
             }
 
-            try? await Task.sleep(nanoseconds: 160_000_000)
+            try? await Task.sleep(nanoseconds: 60_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard restartSequence == sequence else { return }

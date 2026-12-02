@@ -53,9 +53,8 @@ struct OnboardingIntroView: View {
                 .opacity(cardOpacity)
                 .scaleEffect(cardScale)
                 .offset(y: cardOffsetY)
-                .blur(radius: isFinishing ? 6 : 0)
                 .animation(.spring(response: 0.5, dampingFraction: 0.86), value: hasAppeared)
-                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: isFinishing)
+                .animation(.easeOut(duration: 0.18), value: isFinishing)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
@@ -383,8 +382,15 @@ struct OnboardingIntroView: View {
         }
 
         onBeginFinish()
-        isFinishing = true
-        onFinish()
+        withAnimation(.easeOut(duration: 0.18)) {
+            isFinishing = true
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            await MainActor.run {
+                onFinish()
+            }
+        }
     }
 }
 
