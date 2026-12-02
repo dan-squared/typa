@@ -103,7 +103,18 @@ else
 fi
 
 sync
-hdiutil detach "$DEVICE" >/dev/null
+sleep 2
+DETACHED=0
+for _ in 1 2 3 4 5; do
+  if hdiutil detach "$DEVICE" >/dev/null 2>&1; then
+    DETACHED=1
+    break
+  fi
+  sleep 2
+done
+if [[ "$DETACHED" -ne 1 ]]; then
+  hdiutil detach "$DEVICE" -force >/dev/null
+fi
 hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
 rm -rf "$DMG_STAGE" "$RW_DMG"
 
